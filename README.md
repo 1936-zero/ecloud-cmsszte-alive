@@ -337,6 +337,57 @@ docker compose restart
 - 打开页面若 **HTTP 500**：先看日志；优先查端口冲突 / 构建失败；仅 bind 模式再查 `./data` 权限。
 - 旧文件 `docker-compose.host.yml` 为兼容 no-op（默认已是 host），**不必**再 `-f` 它。
 
+### 零源码拉取预构建镜像（飞牛OS / OpenWrt / 通用 Docker）
+
+如果不方便拉取源码（如 **飞牛OS、OpenWrt / ImmortalWrt 或其他 NAS**），可直接拉取官方预构建镜像（支持 `linux/amd64` 与 `linux/arm64`，基于精简 Alpine 约 **98 MB**，且已将默认 `installinfo.ini` 内置到镜像，无需额外挂载源码文件）：
+
+```text
+ghcr.io/1936-zero/ecloud-cmsszte-alive:latest
+```
+
+#### 1. 飞牛OS（fnOS）/ 通用 Docker Compose（推荐）
+
+打开飞牛OS **Docker → Compose → 新增项目**，直接粘贴以下内容即可一键拉取启动：
+
+```yaml
+services:
+  ecloud-webui:
+    image: ghcr.io/1936-zero/ecloud-cmsszte-alive:latest
+    container_name: ecloud-webui
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      HOME: /tmp
+      CLOUD_PC_CONFIG_FILE: /app/data/cloud_pc.json
+      OUT_DIR: /tmp/ecloud-pathb/reports/spice_oracle_webui
+      PIN_PRODUCT_LINE: public_ecloud_9222
+    volumes:
+      - ecloud_data:/app/data
+    command: ["web", "--host", "0.0.0.0", "--port", "8081"]
+
+volumes:
+  ecloud_data:
+```
+
+启动后浏览器访问 `http://设备IP:8081`。
+
+#### 2. OpenWrt / ImmortalWrt（LuCI DockerMan 图形界面）
+
+1. 打开 **LuCI → Docker → 镜像**，在「拉取镜像」填入 `ghcr.io/1936-zero/ecloud-cmsszte-alive:latest` 点拉取；
+2. 打开 **Docker → 容器 → 添加**，点击页面最上方 `解析 CLI` 旁边的蓝色 **`命令行`** 按钮；
+3. 粘贴下面整段命令点 **提交**（会自动填好全部表单项），再拉到页面底部点 **提交** 创建容器：
+
+```sh
+docker run -d --name ecloud-webui --network host --restart unless-stopped -e TZ=Asia/Shanghai -e HOME=/tmp -e CLOUD_PC_CONFIG_FILE=/app/data/cloud_pc.json -e OUT_DIR=/tmp/ecloud-pathb/reports/spice_oracle_webui -e PIN_PRODUCT_LINE=public_ecloud_9222 -v ecloud_data:/app/data ghcr.io/1936-zero/ecloud-cmsszte-alive:latest
+```
+
+4. 回到 **Docker → 容器** 列表，勾选 `ecloud-webui` 点击 **启动**，然后访问 `http://路由器IP:8081`。
+
+> **路由器 / NAS 提醒**：
+> - 本镜像与 `cmcc-cloud-alive` 共用 `python:3.12-alpine` 基础层，两套同时部署合计仅占约 **130 MB** 磁盘。
+> - 若路由器开启了 OpenClash / PassWall 等透明代理，请将运营商域名或该容器流量放行**国内直连**，避免登录风控或保活超时。
+
 ---
 
 ## 一账号多台云电脑 / 多账号
