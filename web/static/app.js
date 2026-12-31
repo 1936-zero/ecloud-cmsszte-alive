@@ -38,7 +38,8 @@
     } catch (_) {}
   }
 
-  function api(method, path, body) {
+  function api(method, path, body, reqOpts) {
+    reqOpts = reqOpts || {};
     var opts = {
       method: method,
       headers: { "Content-Type": "application/json", "Accept": "application/json" }
@@ -49,19 +50,35 @@
       opts.headers["X-API-Token"] = tok;
     }
     if (body !== undefined && body !== null) opts.body = JSON.stringify(body);
+    var controller = null;
+    var timer = null;
+    var timedOut = false;
+    if (reqOpts.timeoutMs > 0 && typeof AbortController !== "undefined") {
+      controller = new AbortController();
+      opts.signal = controller.signal;
+      timer = setTimeout(function () {
+        timedOut = true;
+        try { controller.abort(); } catch (_) {}
+      }, reqOpts.timeoutMs);
+    }
     return fetch(path, opts).then(function (r) {
+      if (timer) clearTimeout(timer);
       return r.json().catch(function () {
         return { ok: false, error: "非 JSON 响应 HTTP " + r.status, status: r.status };
       }).then(function (data) {
         if (data && typeof data === "object") {
           data._http = r.status;
-          if (r.status === 401 && data.code !== "TOKEN_INVALID") {
-            // normalize
-          }
+          if (!r.ok && data.ok !== false) data.ok = false;
           if (r.status === 401) data.ok = false;
         }
         return data;
       });
+    }, function (err) {
+      if (timer) clearTimeout(timer);
+      if (timedOut || (err && err.name === "AbortError")) {
+        throw new Error("请求超时，请稍后重试");
+      }
+      throw new Error((err && err.message) || "网络异常，请稍后重试");
     });
   }
 
@@ -146,20 +163,39 @@
 
   // ---- aijia-style card helpers ----
   if (!state.cardLogs) state.cardLogs = {};
+  if (!state.logRefreshingIds) state.logRefreshingIds = {};
   if (typeof state.configPid === "undefined") state.configPid = null;
 
-  function refreshAccountLogs(id, toast) {
+  function refreshAccountLogs(id, manualToast, reqOpts) {
     if (!id) return Promise.resolve();
-    return api("GET", "/api/accounts/" + encodeURIComponent(id) + "/logs?limit=40")
+    reqOpts = reqOpts || {};
+    var apiOpts = reqOpts.timeoutMs > 0 ? { timeoutMs: reqOpts.timeoutMs } : undefined;
+    return api("GET", "/api/accounts/" + encodeURIComponent(id) + "/logs?limit=40", null, apiOpts)
       .then(function (res) {
-        var entries = (res && (res.logs || res.entries || res.items)) || [];
-        if (!Array.isArray(entries) && res && Array.isArray(res)) entries = res;
+        if (!res || res.ok === false || (res._http && res._http >= 400)) {
+          var errMsg = (res && (res.error || res.message)) ||
+            ("请求失败" + (res && res._http ? " (HTTP " + res._http + ")" : ""));
+          throw new Error(errMsg);
+        }
+        var entries = Array.isArray(res) ? res : (res.logs || res.entries || res.items);
+        if (!Array.isArray(entries)) {
+          throw new Error("日志响应格式异常");
+        }
         state.cardLogs[id] = entries;
-        applyLogsToDom(id, !!toast);
-        if (toast) showCOk("日志已刷新");
+        applyLogsToDom(id, !!manualToast);
+        if (manualToast) {
+          showCOk("日志已刷新");
+          toast("日志已刷新");
+        }
+        return entries;
       })
       .catch(function (e) {
-        if (toast) showCErr("刷新日志失败: " + e.message);
+        var msg = (e && e.message) ? e.message : String(e || "未知错误");
+        if (manualToast) {
+          showCErr("刷新日志失败: " + msg);
+          toast("刷新日志失败: " + msg, true);
+        }
+        if (reqOpts.rethrow) throw e;
       });
   }
 
@@ -805,17 +841,20 @@
    * forceFull=false → fingerprint soft path (5s timer / burst); modal open → logs only
    */
   function loadAccounts(forceFull) {
+    var opts = arguments[1] || {};
     forceFull = forceFull !== false; /* default true preserves old loadAccounts callers */
-    return api("GET", "/api/accounts").then(function (res) {
-      var list = res.accounts || res.data || [];
-      if (!Array.isArray(list)) {
-        if (res && res.ok === false) {
-          if (forceFull) showCErr(res.error || "加载账号失败");
-          list = [];
-        } else {
-          list = [];
-        }
+    var apiOpts = opts.timeoutMs > 0 ? { timeoutMs: opts.timeoutMs } : undefined;
+    return api("GET", "/api/accounts", null, apiOpts).then(function (res) {
+      if (!res || res.ok === false || (res._http && res._http >= 400)) {
+        var errMsg = (res && (res.error || res.message)) ||
+          ("加载账号失败" + (res && res._http ? " (HTTP " + res._http + ")" : ""));
+        throw new Error(errMsg);
       }
+      var rawList = res.accounts !== undefined ? res.accounts : res.data;
+      if (!Array.isArray(rawList)) {
+        throw new Error((res && (res.error || res.message)) || "账号列表响应格式异常");
+      }
+      var list = rawList;
       /* async start: once the server reports starting=true it owns the 启动中…
          state; drop the client-side optimistic flag so the button can't get
          stuck if a response is missed. */
@@ -857,8 +896,13 @@
       }
       return list;
     }).catch(function (e) {
-      /* soft poll stays silent; explicit load surfaces error */
-      if (forceFull) showCErr("加载账号失败: " + (e && e.message ? e.message : e));
+      /* soft poll stays silent; explicit load surfaces error without clearing existing cards */
+      var msg = (e && e.message) ? e.message : String(e || "未知错误");
+      if (forceFull && !opts.silentError) {
+        showCErr("加载账号失败: " + msg);
+        toast("加载账号失败: " + msg, true);
+      }
+      if (opts.rethrow) throw e;
     });
   }
 
@@ -1193,7 +1237,26 @@
       return;
     }
     if (act === "logs") {
-      refreshAccountLogs(id, true);
+      if (state.logRefreshingIds[id]) return;
+      state.logRefreshingIds[id] = true;
+      var logBtn = card && card.querySelector('[data-act="logs"]');
+      var origLogText = logBtn ? (logBtn.textContent || "刷新日志") : "刷新日志";
+      if (logBtn) {
+        logBtn.disabled = true;
+        logBtn.classList.add("is-loading");
+        logBtn.setAttribute("aria-busy", "true");
+        logBtn.textContent = "刷新中…";
+      }
+      refreshAccountLogs(id, true, { timeoutMs: 15000 })
+        .finally(function () {
+          delete state.logRefreshingIds[id];
+          if (logBtn && logBtn.isConnected) {
+            logBtn.disabled = false;
+            logBtn.classList.remove("is-loading");
+            logBtn.removeAttribute("aria-busy");
+            logBtn.textContent = origLogText;
+          }
+        });
       return;
     }
     if (act === "config") {
@@ -1278,14 +1341,21 @@
   };
 
   function pullGlobalLogs(force) {
+    var opts = arguments[1] || {};
     var q = force ? 0 : state.globalSince;
-    return api("GET", "/api/global-logs?since=" + q).then(function (res) {
-      var logs = res.logs || [];
+    var apiOpts = opts.timeoutMs > 0 ? { timeoutMs: opts.timeoutMs } : undefined;
+    return api("GET", "/api/global-logs?since=" + q, null, apiOpts).then(function (res) {
+      if (!res || res.ok === false || (res._http && res._http >= 400) || !Array.isArray(res.logs)) {
+        var errMsg = (res && (res.error || res.message)) ||
+          ("加载运行日志失败" + (res && res._http ? " (HTTP " + res._http + ")" : ""));
+        throw new Error(errMsg);
+      }
+      var logs = res.logs;
       var box = $("global-log");
-      if (!box) return;
+      if (!box) return logs;
       if (!logs.length && !force) {
         /* #75fixap R4: no new lines — do not full-clone modal */
-        return;
+        return logs;
       }
       var changed = !!force || logs.length > 0;
       if (force) box.innerHTML = "";
@@ -1302,15 +1372,54 @@
       scrollLogIfStuck(box, state.globalStickBottom);
       /* #75fixap R4: sync full modal only when bar actually changed */
       if (changed) syncGlobalLogModalBody();
-    }).catch(function () { /* ignore poll errors */ });
+      return logs;
+    }).catch(function (e) {
+      if (opts.rethrow) throw e;
+      /* ignore poll errors */
+    });
   }
 
   $("c-login").onclick = doLogin;
   $("c-start").onclick = startFromComposer;
   $("c-refresh-desktops").onclick = function () { refreshDesktops(); };
+  var topRefreshing = false;
   $("btn-refresh").onclick = function () {
-    loadAccounts();
-    pullGlobalLogs(true);
+    var btn = $("btn-refresh");
+    if (topRefreshing || (btn && btn.disabled)) return;
+    topRefreshing = true;
+    var origText = btn ? (btn.textContent || "刷新") : "刷新";
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add("is-loading");
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "刷新中…";
+    }
+    var reqOpts = { rethrow: true, silentError: true, timeoutMs: 15000 };
+    var errors = [];
+    var pAcc = loadAccounts(true, reqOpts).catch(function (e) {
+      errors.push((e && e.message) ? e.message : String(e || "加载账号失败"));
+    });
+    var pLog = pullGlobalLogs(true, reqOpts).catch(function (e) {
+      errors.push((e && e.message) ? e.message : String(e || "加载运行日志失败"));
+    });
+    Promise.all([pAcc, pLog]).then(function () {
+      if (errors.length) {
+        var msg = errors.join("；");
+        showCErr("刷新失败: " + msg);
+        toast("刷新失败: " + msg, true);
+      } else {
+        showCOk("已刷新账号与日志");
+        toast("已刷新账号与日志");
+      }
+    }).finally(function () {
+      topRefreshing = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove("is-loading");
+        btn.removeAttribute("aria-busy");
+        btn.textContent = origText;
+      }
+    });
   };
   $("btn-clear-log").onclick = function () {
     api("POST", "/api/global-logs/clear")
@@ -1328,12 +1437,29 @@
         toast("清空运行日志失败: " + ((e && e.message) || e), "error");
       });
   };
-  $("btn-help").onclick = function () {
-    $("help-modal").classList.remove("hidden");
-  };
-  $("help-close").onclick = function () {
-    $("help-modal").classList.add("hidden");
-  };
+  function openHelpModal() {
+    var m = $("help-modal");
+    if (!m) return;
+    m.classList.remove("hidden");
+    m.removeAttribute("hidden");
+    m.hidden = false;
+    m.setAttribute("aria-hidden", "false");
+  }
+  function closeHelpModal() {
+    var m = $("help-modal");
+    if (!m) return;
+    m.classList.add("hidden");
+    m.setAttribute("hidden", "");
+    m.hidden = true;
+    m.setAttribute("aria-hidden", "true");
+  }
+  $("btn-help").onclick = openHelpModal;
+  $("help-close").onclick = closeHelpModal;
+  if ($("help-modal")) {
+    $("help-modal").addEventListener("click", function (ev) {
+      if (ev.target === $("help-modal")) closeHelpModal();
+    });
+  }
 
   // 双击全局日志 → 全量弹窗
   function openLogFull() {
@@ -1410,6 +1536,11 @@
         var m = $("log-full-modal");
         if (m && !m.classList.contains("hidden") && !m.hasAttribute("hidden")) {
           closeLogFull();
+          return;
+        }
+        var hm = $("help-modal");
+        if (hm && !hm.classList.contains("hidden") && !hm.hasAttribute("hidden")) {
+          closeHelpModal();
         }
       }
     });

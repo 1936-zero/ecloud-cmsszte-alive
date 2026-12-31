@@ -16,7 +16,7 @@ import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 import json
 
@@ -296,7 +296,6 @@ class AccountKeepaliveManager:
         with self._lock:
             if not self._running and not (self._thread and self._thread.is_alive()):
                 return False
-            was = self._running
             self._running = False
         self._stop_event.set()
         self._log("INFO", "正在停止账号保活...")
@@ -639,7 +638,6 @@ class KeepaliveManager:
         with self._lock:
             if not self._running and not (self._thread and self._thread.is_alive()):
                 return False
-            was = self._running
             self._running = False
         self._stop_event.set()
         self._log("INFO", "正在停止 Path B 保活...")

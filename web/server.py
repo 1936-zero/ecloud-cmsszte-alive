@@ -13,14 +13,13 @@ import threading
 import time
 from pathlib import Path
 
-from flask import Flask, request, jsonify, render_template, g
+from flask import Flask, request, jsonify, render_template
 
 # 确保能 import 项目根目录的模块
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-import config
 import device
 import login
 import login_rate_limit

@@ -36,11 +36,13 @@ import login_rate_limit
 from ecloud_client import EcloudError, EcloudHttpUtil
 from l3.gateway_config import (
     apply_device_gateway_from_clp,
-    gateway_from_custom_login_params,
     gateway_source_is_weak,
-    merge_gateway_into_cloud_pc,
 )
-from web.keepalive_manager import AccountKeepaliveManager, KeepaliveManager
+from web.keepalive_manager import (
+    AccountKeepaliveManager,
+    KeepaliveManager,
+    _safe_public_err,
+)
 
 log = logging.getLogger("web.account_runtime")
 
@@ -977,7 +979,6 @@ class AccountRuntime:
                                     _status_is_stopped,
                                 )
 
-                                st_l = (st or "").strip().lower()
                                 msg_l = (e.message or "").lower()
                                 looks_stopped = (
                                     (st and _status_is_stopped(st))

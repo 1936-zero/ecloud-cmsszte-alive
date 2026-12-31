@@ -406,3 +406,40 @@ class FrontendRegressionTests(unittest.TestCase):
         self.assertNotIn("_lastAccountLogSeq", js)
         self.assertNotIn("_lastDesktopLogSeq", js)
         self.assertNotIn("/api/all-logs", js)
+
+
+class AccountRuntimeStartExceptionTests(unittest.TestCase):
+    def test_bg_start_exception_logs_redacted_error_without_nameerror(self):
+        """Unexpected exception in _start_keepalive_body must not fail with NameError on _safe_public_err."""
+        import time
+        from web.account_runtime import AccountRegistry
+
+        with tempfile.TemporaryDirectory() as td:
+            reg = AccountRegistry(root=Path(td))
+            created = reg.create(label="ex-test", username="u1", password="p1")
+            aid = created["account"]["id"]
+            acc = reg.get(aid)
+            acc._cfg["access_token"] = "tok-123"
+
+            with patch.object(
+                acc,
+                "_start_keepalive_body",
+                side_effect=RuntimeError("boom access_token=SUPERSECRET123"),
+            ):
+                res = acc.start_keepalive(instance_id="inst-1", interval=60)
+                self.assertTrue(res["ok"])
+                deadline = time.time() + 3.0
+                while getattr(acc, "_ka_starting", False) and time.time() < deadline:
+                    time.sleep(0.02)
+
+            self.assertFalse(getattr(acc, "_ka_starting", False))
+            logs = acc.get_logs(0)
+            err_msgs = [e.get("msg", "") for e in logs if e.get("level") == "ERROR"]
+            self.assertTrue(
+                any("保活启动异常" in m and "access_token=(redacted)" in m for m in err_msgs),
+                f"expected redacted startup exception log, got: {err_msgs}",
+            )
+            self.assertFalse(
+                any("SUPERSECRET123" in m for m in err_msgs),
+                f"secret leaked in logs: {err_msgs}",
+            )

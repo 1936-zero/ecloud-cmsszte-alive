@@ -31,6 +31,28 @@
   color: #b42318;
   background: #fff7f7;
 }
+.btn.is-loading {
+  opacity: 0.72;
+  cursor: wait;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.btn.is-loading::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  display: inline-block;
+  flex-shrink: 0;
+  animation: ecloudBtnSpin 0.75s linear infinite;
+}
+@keyframes ecloudBtnSpin {
+  to { transform: rotate(360deg); }
+}
 @media (max-width: 520px) {
   #config-modal .config-modal-fields {
     display: grid !important;
@@ -318,9 +340,9 @@
   </div>
 </div>
 
-<div class="modal hidden" id="help-modal" aria-hidden="true">
+<div class="modal hidden" id="help-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
   <div class="modal-card">
-    <h3>使用说明</h3>
+    <h3 id="help-modal-title">使用说明</h3>
     <ul>
       <li>本页管理<strong>公众移动云电脑</strong> Path B 保活（非爱家线）。</li>
       <li>上方登录；短信区常显（设备信任/增强策略授权）。</li>
