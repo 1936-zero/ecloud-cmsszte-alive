@@ -443,3 +443,36 @@ class AccountRuntimeStartExceptionTests(unittest.TestCase):
                 any("SUPERSECRET123" in m for m in err_msgs),
                 f"secret leaked in logs: {err_msgs}",
             )
+
+
+class Round3FrontendRegressionTests(unittest.TestCase):
+    def test_round3_contracts_timeout_sequence_clear_and_ux(self):
+        html = Path("web/templates/index.html").read_text(encoding="utf-8")
+        js = Path("web/static/app.js").read_text(encoding="utf-8")
+
+        # P1: timeout stays active across r.text() body read and clears in .finally()
+        self.assertIn("return r.text().then(", js)
+        self.assertIn("if (timer) clearTimeout(timer);", js)
+
+        # P1: monotonic sequence guard prevents stale response overwrite
+        self.assertIn("_accountsReqSeq", js)
+        self.assertIn("_accountsAppliedSeq", js)
+        self.assertIn("if (reqSeq < state._accountsAppliedSeq)", js)
+
+        # P2: global log clear validates ok/HTTP status before wiping DOM or cursor
+        clear_idx = js.index('"/api/global-logs/clear"')
+        clear_snippet = js[clear_idx : clear_idx + 600]
+        self.assertIn("res.ok === false", clear_snippet)
+        self.assertIn("res._http >= 400", clear_snippet)
+        self.assertLess(
+            clear_snippet.index("res.ok === false"),
+            clear_snippet.index("state.globalSince = 0"),
+        )
+
+        # UX: cards above composer, sync status, filter pills, password toggle, explicit expand
+        self.assertLess(html.index('id="timeline"'), html.index('id="composer"'))
+        self.assertIn('id="sync-status"', html)
+        self.assertIn('id="c-password-show"', html)
+        self.assertIn('id="btn-expand-global-log"', html)
+        self.assertIn('data-act="open-log"', js)
+        self.assertIn("pointer-events: none;", html)

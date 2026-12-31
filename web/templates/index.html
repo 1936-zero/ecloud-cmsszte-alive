@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>公众移动云电脑保活</title>
 <link rel="icon" type="image/png" href="/static/logo.png?v=logo20260721c">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=fixak20260722a">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=r3-20261231">
 <!-- #75fixr: 穿透/内嵌浏览器常缓存旧 style.css；关键底钮+toast 内联，HTML 一更即生效 -->
 <style id="fixr-mobile-config-actions">
 /* toast 气泡（对齐爱家：底中浮层，不依赖 style.css 缓存） */
@@ -24,6 +24,7 @@
   box-shadow: 0 8px 24px rgba(20, 40, 80, 0.14);
   font-size: 14px;
   line-height: 1.4;
+  pointer-events: none;
 }
 .toast.hidden { display: none !important; }
 .toast.error {
@@ -52,6 +53,96 @@
 }
 @keyframes ecloudBtnSpin {
   to { transform: rotate(360deg); }
+}
+/* UX upgrades */
+.composer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.composer.is-collapsed .composer-body {
+  display: none !important;
+}
+.composer.is-collapsed {
+  padding-bottom: 14px;
+}
+.composer.is-collapsed .composer-head {
+  margin-bottom: 0;
+}
+.sync-status {
+  font-size: 12px;
+  color: #6b7280;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+.sync-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #9ca3af;
+  display: inline-block;
+}
+.sync-status.is-ok::before { background: #16a34a; }
+.sync-status.is-error { color: #b42318; }
+.sync-status.is-error::before { background: #dc2626; }
+.top-stats button.stat {
+  cursor: pointer;
+  font: inherit;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.top-stats button.stat.is-active {
+  box-shadow: 0 0 0 2px rgba(139, 94, 42, 0.28);
+  font-weight: 600;
+}
+.log-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.btn-log-expand {
+  border: 1px solid rgba(20, 40, 80, 0.16);
+  background: #fff;
+  color: #374151;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-log-expand:hover {
+  border-color: rgba(139, 94, 42, 0.55);
+  color: #8b5e2a;
+}
+.panel-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pwd-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pwd-row input { flex: 1; min-width: 0; }
+.pwd-toggle { flex-shrink: 0; white-space: nowrap; }
+.sms-highlight {
+  border-radius: 8px;
+  box-shadow: 0 0 0 2px rgba(180, 120, 40, 0.35);
+}
+#composer-collapse-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .sync-status { display: none; }
+  .topbar { position: static !important; }
 }
 @media (max-width: 520px) {
   #config-modal .config-modal-fields {
@@ -163,13 +254,15 @@
         <p class="brand-sub">云电脑保活管理台 · 关掉页面仍在后台运行</p>
       </div>
     </div>
-    <div class="top-stats" id="top-stats" aria-live="polite">
-      <span class="stat" data-k="total">账号 0</span>
-      <span class="stat stat-run" data-k="running">保活 0</span>
-      <span class="stat" data-k="idle">空闲 0</span>
-      <span class="stat stat-err" data-k="error">异常 0</span>
+    <div class="top-stats" id="top-stats" aria-live="polite" role="group" aria-label="按状态筛选账号">
+      <button type="button" class="stat is-active" data-k="total" aria-pressed="true" title="显示全部账号">账号 0</button>
+      <button type="button" class="stat stat-run" data-k="running" aria-pressed="false" title="筛选保活中账号">保活 0</button>
+      <button type="button" class="stat" data-k="idle" aria-pressed="false" title="筛选空闲账号">空闲 0</button>
+      <button type="button" class="stat stat-err" data-k="error" aria-pressed="false" title="筛选异常账号">异常 0</button>
     </div>
     <div class="top-actions">
+      <span class="sync-status" id="sync-status" aria-live="polite">就绪</span>
+      <button type="button" class="btn btn-primary btn-sm" id="btn-toggle-composer" aria-expanded="true" title="展开或收起新建账号表单">+ 新建账号</button>
       <button type="button" class="btn btn-ghost" id="btn-token" title="访问密钥">密钥</button>
       <button type="button" class="btn btn-ghost" id="btn-refresh">刷新</button>
       <button type="button" class="btn btn-ghost" id="btn-help">说明</button>
@@ -177,76 +270,84 @@
   </header>
 
   <main class="main">
-    <section class="composer" id="composer" aria-label="新建账号">
-      <div class="composer-head">
-        <h2>新建 / 登录账号</h2>
-        <p class="hint" id="c-sms-msg">公众 e 云 Path B（CLI 壳）。账密 → 登录；need_sms 时接口自带手机号并自动发码，你只需填验证码 → 选桌面启动保活。</p>
-      </div>
-
-      <!-- 一行：显示名/间隔/短信/发码同短宽；账密等长；登录后并列验证码+重发+验证 -->
-      <div class="composer-row" id="c-login-row">
-        <label class="field field-sm">
-          <span>显示名</span>
-          <input type="text" id="c-label" placeholder="可选" autocomplete="off" />
-        </label>
-        <label class="field field-sm">
-          <span>间隔(秒)</span>
-          <input type="number" id="c-interval" value="300" min="30" max="3600" title="Path B 保活间隔" />
-        </label>
-        <label class="field field-md">
-          <span>账号 <em>*</em></span>
-          <input type="text" id="c-username" placeholder="公众移动云账号" autocomplete="username" />
-        </label>
-        <label class="field field-md">
-          <span>密码 <em>*</em></span>
-          <input type="password" id="c-password" placeholder="登录密码" autocomplete="current-password" />
-        </label>
-        <div class="field field-btn">
-          <span>&nbsp;</span>
-          <button type="button" class="btn btn-secondary" id="c-login">登录</button>
-        </div>
-        <label class="field field-sm" id="c-sms">
-          <span>验证码</span>
-          <input type="text" id="c-code" placeholder="短信数字" autocomplete="one-time-code" />
-        </label>
-        <div class="field field-btn">
-          <span>&nbsp;</span>
-          <button type="button" class="btn btn-ghost" id="c-send-sms">重发</button>
-        </div>
-        <div class="field field-btn">
-          <span>&nbsp;</span>
-          <button type="button" class="btn btn-primary" id="c-verify-sms">验证</button>
-        </div>
-      </div>
-      <!-- 手机号不占 UI：由 login 接口写入 state.mobile（对齐 CLI result.mobile） -->
-
-      <!-- 常显：未登录时空态；登录后刷 list-desktops -->
-      <div id="c-desktop-wrap" class="desktop-box">
-        <div class="desktop-head">
-          <strong>选择云电脑</strong>
-          <span class="hint">等同 CLI <code>list-desktops</code>。登录成功后点「刷新桌面」或自动列出；选中后再启动保活。</span>
-        </div>
-        <div id="c-desktop-list" class="desktop-list">
-          <p class="hint" id="c-desktop-empty">尚未登录。请先账号密码登录，成功后此处显示桌面列表。</p>
-        </div>
-        <div class="composer-actions">
-          <button type="button" class="btn btn-primary" id="c-start" disabled>启动保活</button>
-          <button type="button" class="btn btn-ghost" id="c-refresh-desktops">刷新桌面</button>
-        </div>
-      </div>
-
-      <p class="composer-err" id="c-err" hidden></p>
-      <p class="composer-ok" id="c-ok" hidden></p>
-    </section>
-
     <section class="timeline-wrap">
       <div class="timeline-head">
         <h2>账号卡片</h2>
-        <p class="hint">一卡一账号：启停 Path B 桌面保活、配置密码/间隔与桌面、日志与删除（账号态随 CLI 自动）。</p>
+        <p class="hint">一卡一账号：点顶部状态胶囊可快速筛选；启停保活、配置桌面与日志独立管理。</p>
       </div>
       <div class="timeline" id="timeline"></div>
       <div class="empty" id="empty-state" hidden>
-        <p>还没有账号。上方登录后会自动建卡。</p>
+        <p>还没有账号。在「新建 / 登录账号」登录后会自动建卡。</p>
+      </div>
+    </section>
+
+    <section class="composer" id="composer" aria-label="新建账号">
+      <div class="composer-head">
+        <div>
+          <h2>新建 / 登录账号</h2>
+          <p class="hint" id="c-sms-msg">填写账号密码点「登录」；需要短信验证时会自动发码，输入验证码点「验证」后选桌面启动保活。</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="composer-collapse-btn" aria-expanded="true">收起</button>
+      </div>
+
+      <div class="composer-body">
+        <!-- 一行：显示名/间隔/账密/登录 + 短信验证 -->
+        <div class="composer-row" id="c-login-row">
+          <label class="field field-sm">
+            <span>显示名</span>
+            <input type="text" id="c-label" placeholder="可选" autocomplete="off" />
+          </label>
+          <label class="field field-sm">
+            <span>间隔(秒)</span>
+            <input type="number" id="c-interval" value="300" min="30" max="3600" title="Path B 保活间隔" />
+          </label>
+          <label class="field field-md">
+            <span>账号 <em>*</em></span>
+            <input type="text" id="c-username" placeholder="公众移动云账号" autocomplete="username" />
+          </label>
+          <label class="field field-md">
+            <span>密码 <em>*</em></span>
+            <div class="pwd-row">
+              <input type="password" id="c-password" placeholder="登录密码" autocomplete="current-password" />
+              <button type="button" class="btn btn-ghost btn-sm pwd-toggle" id="c-password-show" aria-pressed="false" title="显示或隐藏密码">显示</button>
+            </div>
+          </label>
+          <div class="field field-btn">
+            <span>&nbsp;</span>
+            <button type="button" class="btn btn-primary" id="c-login">登录</button>
+          </div>
+          <label class="field field-sm" id="c-sms">
+            <span>验证码</span>
+            <input type="text" id="c-code" placeholder="短信数字" autocomplete="one-time-code" />
+          </label>
+          <div class="field field-btn">
+            <span>&nbsp;</span>
+            <button type="button" class="btn btn-ghost" id="c-send-sms">重发</button>
+          </div>
+          <div class="field field-btn">
+            <span>&nbsp;</span>
+            <button type="button" class="btn btn-secondary" id="c-verify-sms">验证</button>
+          </div>
+        </div>
+        <!-- 手机号不占 UI：由 login 接口写入 state.mobile（对齐 CLI result.mobile） -->
+
+        <!-- 常显：未登录时空态；登录后刷 list-desktops -->
+        <div id="c-desktop-wrap" class="desktop-box">
+          <div class="desktop-head">
+            <strong>选择云电脑</strong>
+            <span class="hint">登录成功后自动列出可用桌面，选中后点击「启动保活」。</span>
+          </div>
+          <div id="c-desktop-list" class="desktop-list">
+            <p class="hint" id="c-desktop-empty">尚未登录。请先账号密码登录，成功后此处显示桌面列表。</p>
+          </div>
+          <div class="composer-actions">
+            <button type="button" class="btn btn-primary" id="c-start" disabled>启动保活</button>
+            <button type="button" class="btn btn-ghost" id="c-refresh-desktops">刷新桌面</button>
+          </div>
+        </div>
+
+        <p class="composer-err" id="c-err" hidden></p>
+        <p class="composer-ok" id="c-ok" hidden></p>
       </div>
     </section>
 
@@ -254,6 +355,7 @@
       <div class="panel-head">
         <h3>运行日志（双击查看全部）</h3>
         <div class="panel-head-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-expand-global-log" title="全屏查看运行日志">查看全部</button>
           <button type="button" class="btn btn-ghost" id="btn-clear-log">清空</button>
         </div>
       </div>
@@ -360,6 +462,6 @@
 <!-- #75fixr: 全局 toast 气泡（发码成功等） -->
 <div class="toast hidden" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="{{ url_for('static', filename='app.js') }}?v=56bfaaf6"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=r3-20261231"></script>
 </body>
 </html>

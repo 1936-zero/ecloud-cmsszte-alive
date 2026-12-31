@@ -23,7 +23,16 @@
     setupRequired: false,
     authEnabled: false,
     authSource: "",
-    gateMode: ""
+    gateMode: "",
+    statusFilter: "all",
+    composerCollapsed: false,
+    composerUserToggled: false,
+    _accountsReqSeq: 0,
+    _accountsAppliedSeq: 0,
+    _globalLogsReqSeq: 0,
+    _globalLogsAppliedSeq: 0,
+    _cardLogsReqSeq: {},
+    _cardLogsAppliedSeq: {}
   };
 
   function $(id) { return document.getElementById(id); }
@@ -36,6 +45,24 @@
       if (v) localStorage.setItem(TOKEN_KEY, v);
       else localStorage.removeItem(TOKEN_KEY);
     } catch (_) {}
+  }
+
+  function updateSyncStatus(ok, label) {
+    var el = $("sync-status");
+    if (!el) return;
+    if (ok) {
+      var d = new Date();
+      var hh = String(d.getHours()).padStart(2, "0");
+      var mm = String(d.getMinutes()).padStart(2, "0");
+      var ss = String(d.getSeconds()).padStart(2, "0");
+      el.textContent = label || ("已同步 " + hh + ":" + mm + ":" + ss);
+      el.classList.remove("is-error");
+      el.classList.add("is-ok");
+    } else {
+      el.textContent = label || "同步失败";
+      el.classList.remove("is-ok");
+      el.classList.add("is-error");
+    }
   }
 
   function api(method, path, body, reqOpts) {
@@ -62,10 +89,18 @@
       }, reqOpts.timeoutMs);
     }
     return fetch(path, opts).then(function (r) {
-      if (timer) clearTimeout(timer);
-      return r.json().catch(function () {
-        return { ok: false, error: "非 JSON 响应 HTTP " + r.status, status: r.status };
-      }).then(function (data) {
+      // Keep timeout active through body transfer so slow/stalled bodies also abort cleanly
+      return r.text().then(function (rawText) {
+        var data = null;
+        if (rawText) {
+          try {
+            data = JSON.parse(rawText);
+          } catch (_) {
+            data = { ok: false, error: "非 JSON 响应 HTTP " + r.status, status: r.status };
+          }
+        } else {
+          data = r.ok ? { ok: true } : { ok: false, error: "空响应 HTTP " + r.status, status: r.status };
+        }
         if (data && typeof data === "object") {
           data._http = r.status;
           if (!r.ok && data.ok !== false) data.ok = false;
@@ -73,12 +108,13 @@
         }
         return data;
       });
-    }, function (err) {
-      if (timer) clearTimeout(timer);
+    }).catch(function (err) {
       if (timedOut || (err && err.name === "AbortError")) {
         throw new Error("请求超时，请稍后重试");
       }
       throw new Error((err && err.message) || "网络异常，请稍后重试");
+    }).finally(function () {
+      if (timer) clearTimeout(timer);
     });
   }
 
@@ -117,13 +153,13 @@
   function fmtKa(ka, defaultMode) {
     if (!ka) {
       return {
-        running: false, text: "未运行", heart: "-", rounds: "-", mode: defaultMode || "-",
+        running: false, text: "未运行", heart: "—", rounds: "-", mode: defaultMode || "-",
         error: "", health: "", uptime: "-"
       };
     }
     var running = !!(ka.running || ka.is_running);
     var heartVal = ka.heart != null ? ka.heart : ka.last_heart_ok;
-    var heartText = heartVal === true ? "True" : (heartVal === false ? "False" : "-");
+    var heartText = heartVal === true ? "正常" : (heartVal === false ? "异常" : "—");
     var health = ka.health || "";
     var err = ka.last_error || ka.error || "";
     /* #75fixak: health=error 优先于 running，保证异常文案/红卡及时 */
@@ -146,18 +182,32 @@
 
   function updateTopStats() {
     var total = state.accounts.length;
-    var running = 0, err = 0;
+    var running = 0, idle = 0, err = 0;
     state.accounts.forEach(function (a) {
       var k = fmtKa(a.keepalive, "path_b");
       var ak = fmtKa(a.account_keepalive, "account");
-      if (k.running || ak.running) running++;
-      if (k.error || ak.error || a.last_error) err++;
+      var hasErr = !!(k.error || ak.error || k.health === "error" || ak.health === "error");
+      if (hasErr) err++;
+      else if (k.running) running++;
+      else idle++;
     });
-    var idle = Math.max(0, total - running);
-    $("top-stats").querySelector('[data-k="total"]').textContent = "账号 " + total;
-    $("top-stats").querySelector('[data-k="running"]').textContent = "保活 " + running;
-    $("top-stats").querySelector('[data-k="idle"]').textContent = "空闲 " + idle;
-    $("top-stats").querySelector('[data-k="error"]').textContent = "异常 " + err;
+    var root = $("top-stats");
+    if (!root) return;
+    var counts = {
+      total: "账号 " + total,
+      running: "保活 " + running,
+      idle: "空闲 " + idle,
+      error: "异常 " + err
+    };
+    var activeFilter = state.statusFilter || "all";
+    ["total", "running", "idle", "error"].forEach(function (k) {
+      var el = root.querySelector('[data-k="' + k + '"]');
+      if (!el) return;
+      el.textContent = counts[k];
+      var on = (k === "total" && activeFilter === "all") || k === activeFilter;
+      el.classList.toggle("is-active", on);
+      el.setAttribute("aria-pressed", on ? "true" : "false");
+    });
   }
 
 
@@ -169,6 +219,8 @@
   function refreshAccountLogs(id, manualToast, reqOpts) {
     if (!id) return Promise.resolve();
     reqOpts = reqOpts || {};
+    var seq = (state._cardLogsReqSeq[id] || 0) + 1;
+    state._cardLogsReqSeq[id] = seq;
     var apiOpts = reqOpts.timeoutMs > 0 ? { timeoutMs: reqOpts.timeoutMs } : undefined;
     return api("GET", "/api/accounts/" + encodeURIComponent(id) + "/logs?limit=40", null, apiOpts)
       .then(function (res) {
@@ -181,10 +233,13 @@
         if (!Array.isArray(entries)) {
           throw new Error("日志响应格式异常");
         }
+        if (seq < (state._cardLogsAppliedSeq[id] || 0)) {
+          return state.cardLogs[id] || [];
+        }
+        state._cardLogsAppliedSeq[id] = seq;
         state.cardLogs[id] = entries;
         applyLogsToDom(id, !!manualToast);
         if (manualToast) {
-          showCOk("日志已刷新");
           toast("日志已刷新");
         }
         return entries;
@@ -192,7 +247,6 @@
       .catch(function (e) {
         var msg = (e && e.message) ? e.message : String(e || "未知错误");
         if (manualToast) {
-          showCErr("刷新日志失败: " + msg);
           toast("刷新日志失败: " + msg, true);
         }
         if (reqOpts.rethrow) throw e;
@@ -248,8 +302,11 @@
       '<label class="field"><span>账号</span>' +
         '<input type="text" id="cfg-username" value="' + esc(acc.username || "") + '" readonly /></label>' +
       '<label class="field"><span>密码</span>' +
-        '<input type="password" id="cfg-password" autocomplete="new-password" placeholder="' +
-        (acc.has_password ? "已保存，不改请留空" : "请输入密码") + '" value="" /></label>' +
+        '<div class="pwd-row">' +
+          '<input type="password" id="cfg-password" autocomplete="new-password" placeholder="' +
+          (acc.has_password ? "已保存，不改请留空" : "请输入密码") + '" value="" />' +
+          '<button type="button" class="btn btn-ghost btn-sm pwd-toggle" id="cfg-password-show" aria-pressed="false" title="显示或隐藏密码">显示</button>' +
+        '</div></label>' +
       '<label class="field span-2"><span>保活间隔（秒，≥30）</span>' +
         '<input type="number" id="cfg-interval" min="30" max="3600" value="' + esc(String(intervalSec)) + '" /></label>' +
       '<div class="field span-2"><span>云桌面</span>' +
@@ -271,6 +328,17 @@
     modal.hidden = false;
     modal.classList.remove("hidden");
     modal.setAttribute("aria-hidden", "false");
+    var cfgPwdShow = $("cfg-password-show");
+    if (cfgPwdShow) {
+      cfgPwdShow.onclick = function () {
+        var inp = $("cfg-password");
+        if (!inp) return;
+        var reveal = inp.type === "password";
+        inp.type = reveal ? "text" : "password";
+        cfgPwdShow.textContent = reveal ? "隐藏" : "显示";
+        cfgPwdShow.setAttribute("aria-pressed", reveal ? "true" : "false");
+      };
+    }
     function fillDesktops(list) {
       var sel = $("cfg-desktop");
       if (!sel) return;
@@ -364,6 +432,13 @@
   }
 
   function closeConfigModal() {
+    var pwdEl = $("cfg-password");
+    if (pwdEl) pwdEl.type = "password";
+    var showBtn = $("cfg-password-show");
+    if (showBtn) {
+      showBtn.textContent = "显示";
+      showBtn.setAttribute("aria-pressed", "false");
+    }
     state.configPid = null;
     var modal = $("config-modal");
     if (!modal) return;
@@ -528,16 +603,39 @@
   }
 
 
+  function syncComposerCollapse() {
+    var comp = $("composer");
+    var topBtn = $("btn-toggle-composer");
+    var headBtn = $("composer-collapse-btn");
+    if (!comp) return;
+    if (!state.composerUserToggled) {
+      state.composerCollapsed = state.accounts.length > 0;
+    }
+    var collapsed = !!state.composerCollapsed;
+    comp.classList.toggle("is-collapsed", collapsed);
+    if (topBtn) {
+      topBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      topBtn.textContent = collapsed ? "+ 新建账号" : "收起新建";
+    }
+    if (headBtn) {
+      headBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      headBtn.textContent = collapsed ? "展开" : "收起";
+    }
+  }
+
   function renderCards() {
     var box = $("timeline");
     var empty = $("empty-state");
     box.innerHTML = "";
+    syncComposerCollapse();
     if (!state.accounts.length) {
       empty.hidden = false;
       updateTopStats();
       return;
     }
     empty.hidden = true;
+    var activeFilter = state.statusFilter || "all";
+    var renderedCount = 0;
     state.accounts.forEach(function (acc) {
       var k = fmtKa(acc.keepalive, "path_b");
       var aka = fmtKa(acc.account_keepalive, "account");
@@ -545,6 +643,10 @@
       /* #75fixak: 有 error/health=error 时卡边框立刻红；running 仅决定启停钮 */
       var hasErr = !!(k.error || aka.error || (k.health === "error") || (aka.health === "error"));
       var st = hasErr ? "error" : (running ? "running" : "idle");
+      if (activeFilter !== "all" && st !== activeFilter) {
+        return;
+      }
+      renderedCount++;
       var statusText = hasErr ? "异常" : (running ? "保活中" : "空闲");
       var name = acc.label || acc.username || acc.id;
       var user = acc.username || "未设置账号";
@@ -561,7 +663,7 @@
           return formatLogLineHtml(line, "compact");
         }).join("");
       } else {
-        logHtml = '<div class="log-line level-info">暂无日志 · 双击查看全部</div>';
+        logHtml = '<div class="log-line level-info">暂无日志 · 点「查看全部」或双击展开</div>';
       }
       /* #75fixap cardHtml：开始保活/停止保活 二合一 + 日志头常显 */
       /* #75fixaf: starting → 禁点「启动中…」；#75fixag: stopping → 「停止中…」 */
@@ -593,7 +695,7 @@
           "<div><span>云桌面</span><strong>" + esc(deskShort) + "</strong></div>" +
           "<div><span>间隔</span><strong>" + esc(String(intervalMin)) + " 分钟</strong></div>" +
           "<div><span>账号保活</span><strong>" + esc(aka.running ? "自动·运行中" : "自动·待命") + "</strong></div>" +
-          "<div><span>心跳</span><strong>" + esc(k.heart || "-") + "</strong></div>" +
+          "<div><span>心跳</span><strong>" + esc(k.heart || "—") + "</strong></div>" +
           "<div><span>轮次</span><strong>" + esc(String(k.rounds || "-")) + "</strong></div>" +
           "<div><span>在线时长</span><strong>" + esc(k.uptime && k.uptime !== "-" ? k.uptime : "—") + "</strong></div>" +
         "</div>" +
@@ -606,12 +708,16 @@
             '<button type="button" class="btn btn-ghost btn-danger-ghost" data-act="clear-logs" title="清空本卡片日志（不影响保活任务）">清除日志</button>' +
           "</div>" +
           '<div class="card-log card-log-expanded" data-act="log-open" title="双击查看本账号完整日志">' +
-            '<div class="log-panel-head"><span>账号日志（双击查看全部）</span></div>' +
+            '<div class="log-panel-head"><span>账号日志</span><button type="button" class="btn-log-expand" data-act="open-log" title="查看本账号完整日志">查看全部</button></div>' +
             '<div class="log-box">' + logHtml + "</div>" +
           "</div>" +
         "</div>";
       box.appendChild(article);
     });
+    if (renderedCount === 0 && activeFilter !== "all") {
+      var filterLabel = activeFilter === "running" ? "保活中" : (activeFilter === "error" ? "异常" : "空闲");
+      box.innerHTML = '<div class="empty"><p>当前没有「' + esc(filterLabel) + '」状态的账号，点顶部「账号」可查看全部。</p></div>';
+    }
     // bind actions
     box.querySelectorAll(".card").forEach(function (card) {
       var id = card.getAttribute("data-id");
@@ -620,6 +726,14 @@
         if (act === "log-open") {
           btn.addEventListener("dblclick", function (ev) {
             ev.preventDefault();
+            openAccountLogFull(id);
+          });
+          return;
+        }
+        if (act === "open-log") {
+          btn.addEventListener("click", function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
             openAccountLogFull(id);
           });
           return;
@@ -843,6 +957,7 @@
   function loadAccounts(forceFull) {
     var opts = arguments[1] || {};
     forceFull = forceFull !== false; /* default true preserves old loadAccounts callers */
+    var reqSeq = ++state._accountsReqSeq;
     var apiOpts = opts.timeoutMs > 0 ? { timeoutMs: opts.timeoutMs } : undefined;
     return api("GET", "/api/accounts", null, apiOpts).then(function (res) {
       if (!res || res.ok === false || (res._http && res._http >= 400)) {
@@ -854,6 +969,11 @@
       if (!Array.isArray(rawList)) {
         throw new Error((res && (res.error || res.message)) || "账号列表响应格式异常");
       }
+      /* Discard out-of-order response older than already-applied snapshot */
+      if (reqSeq < state._accountsAppliedSeq) {
+        return state.accounts || [];
+      }
+      state._accountsAppliedSeq = reqSeq;
       var list = rawList;
       /* async start: once the server reports starting=true it owns the 启动中…
          state; drop the client-side optimistic flag so the button can't get
@@ -865,6 +985,8 @@
       if (state.configPid && !forceFull) {
         state.accounts = list;
         updateTopStats();
+        syncComposerCollapse();
+        updateSyncStatus(true);
         list.forEach(function (a) { refreshAccountLogs(a.id, false); });
         return list;
       }
@@ -884,6 +1006,8 @@
       var savedLogs = state.cardLogs || {};
       state.accounts = list;
       updateTopStats();
+      syncComposerCollapse();
+      updateSyncStatus(true);
       if (needFull) {
         renderCards();
         state.cardLogs = savedLogs;
@@ -898,8 +1022,10 @@
     }).catch(function (e) {
       /* soft poll stays silent; explicit load surfaces error without clearing existing cards */
       var msg = (e && e.message) ? e.message : String(e || "未知错误");
+      if (reqSeq >= state._accountsAppliedSeq) {
+        updateSyncStatus(false, "同步失败");
+      }
       if (forceFull && !opts.silentError) {
-        showCErr("加载账号失败: " + msg);
         toast("加载账号失败: " + msg, true);
       }
       if (opts.rethrow) throw e;
@@ -989,10 +1115,21 @@
     if (mobile !== undefined && mobile !== null) setSmsMobile(mobile);
   }
 
+  function setSmsActive(on) {
+    var smsBox = $("c-sms");
+    var verifyBtn = $("c-verify-sms");
+    if (smsBox) smsBox.classList.toggle("sms-highlight", !!on);
+    if (verifyBtn) {
+      verifyBtn.classList.toggle("btn-primary", !!on);
+      verifyBtn.classList.toggle("btn-secondary", !on);
+    }
+  }
+
   function resetSmsHint() {
     state.mobile = "";
     state.loginType = "";
     $("c-code").value = "";
+    setSmsActive(false);
     setSmsHint("公众 e 云 Path B（CLI 壳）。账密 → 登录；need_sms 时接口自带手机号并自动发码，你只需填验证码 → 选桌面启动保活。");
   }
 
@@ -1058,6 +1195,7 @@
       if (res.status === "need_sms") {
         state.loginType = res.login_type || "device_trust";
         var mob = res.mobile || "";
+        setSmsActive(true);
         setSmsHint(
           (res.message || "需要短信验证") + "。手机号来自登录接口（" + maskMobile(mob) + "），只需填写验证码。",
           mob
@@ -1263,24 +1401,32 @@
       openConfigModal(id);
       return;
     }
+    if (act === "open-log") {
+      openAccountLogFull(id);
+      return;
+    }
     if (act === "clear-logs") {
       /* HARD_GATE#853: real backend clear (not FE-only fake clear) */
       var btn = card && card.querySelector('[data-act="clear-logs"]');
+      if (btn && btn.disabled) return;
       if (btn) btn.disabled = true;
-      api("DELETE", "/api/accounts/" + encodeURIComponent(id) + "/logs")
+      api("DELETE", "/api/accounts/" + encodeURIComponent(id) + "/logs", null, { timeoutMs: 15000 })
         .then(function (res) {
-          if (btn) btn.disabled = false;
-          if (res && res.ok === false) {
-            showCErr(res.error || "清空日志失败");
-            return;
+          if (!res || res.ok === false || (res._http && res._http >= 400)) {
+            var errMsg = (res && (res.error || res.message)) ||
+              ("清空日志失败" + (res && res._http ? " (HTTP " + res._http + ")" : ""));
+            throw new Error(errMsg);
           }
           state.cardLogs[id] = [];
           applyLogsToDom(id, true);
-          showCOk("日志已清空");
+          toast("账号日志已清空");
         })
         .catch(function (e) {
-          if (btn) btn.disabled = false;
-          showCErr(e.message || "清空日志失败");
+          var msg = (e && e.message) ? e.message : String(e || "清空日志失败");
+          toast("清空日志失败: " + msg, true);
+        })
+        .finally(function () {
+          if (btn && btn.isConnected) btn.disabled = false;
         });
       return;
     }
@@ -1327,6 +1473,7 @@
       login_type: state.loginType
     }).then(function (res) {
       if (res.status === "success" || res.ok) {
+        setSmsActive(false);
         setSmsHint("短信验证已通过。", state.mobile || "");
         showCOk("短信验证成功，请选择要保活的云电脑");
         return afterLoginReady();
@@ -1342,6 +1489,7 @@
 
   function pullGlobalLogs(force) {
     var opts = arguments[1] || {};
+    var reqSeq = ++state._globalLogsReqSeq;
     var q = force ? 0 : state.globalSince;
     var apiOpts = opts.timeoutMs > 0 ? { timeoutMs: opts.timeoutMs } : undefined;
     return api("GET", "/api/global-logs?since=" + q, null, apiOpts).then(function (res) {
@@ -1351,6 +1499,10 @@
         throw new Error(errMsg);
       }
       var logs = res.logs;
+      if (reqSeq < state._globalLogsAppliedSeq) {
+        return logs;
+      }
+      state._globalLogsAppliedSeq = reqSeq;
       var box = $("global-log");
       if (!box) return logs;
       if (!logs.length && !force) {
@@ -1405,10 +1557,10 @@
     Promise.all([pAcc, pLog]).then(function () {
       if (errors.length) {
         var msg = errors.join("；");
-        showCErr("刷新失败: " + msg);
+        updateSyncStatus(false, "刷新失败");
         toast("刷新失败: " + msg, true);
       } else {
-        showCOk("已刷新账号与日志");
+        updateSyncStatus(true);
         toast("已刷新账号与日志");
       }
     }).finally(function () {
@@ -1422,19 +1574,36 @@
     });
   };
   $("btn-clear-log").onclick = function () {
-    api("POST", "/api/global-logs/clear")
-      .then(function () {
+    var btn = $("btn-clear-log");
+    if (btn && btn.disabled) return;
+    if (btn) btn.disabled = true;
+    api("POST", "/api/global-logs/clear", null, { timeoutMs: 15000 })
+      .then(function (res) {
+        if (!res || res.ok === false || (res._http && res._http >= 400)) {
+          var errMsg = (res && (res.error || res.message)) ||
+            ("HTTP " + ((res && res._http) || "错误"));
+          throw new Error(errMsg);
+        }
         state.globalSince = 0;
-        $("global-log").innerHTML = "";
+        var gBox = $("global-log");
+        if (gBox) gBox.innerHTML = "";
         /* only wipe modal body when it is showing 运行日志, not account card ring */
         if (state.logModalSource === "global" || !state.logModalSource) {
           var fullBody = $("log-full-body");
-          if (fullBody) fullBody.innerHTML = "";
+          if (fullBody) {
+            fullBody.innerHTML = "";
+            fullBody.removeAttribute("data-log-fp");
+          }
         }
-        pullGlobalLogs(true);
+        toast("运行日志已清空");
+        return pullGlobalLogs(true, { timeoutMs: 15000 });
       })
       .catch(function (e) {
-        toast("清空运行日志失败: " + ((e && e.message) || e), "error");
+        var msg = (e && e.message) ? e.message : String(e || "清空失败");
+        toast("清空运行日志失败: " + msg, true);
+      })
+      .finally(function () {
+        if (btn) btn.disabled = false;
       });
   };
   function openHelpModal() {
@@ -1968,7 +2137,63 @@
     };
   }
 
+  function wireUxControls() {
+    var topToggle = $("btn-toggle-composer");
+    var headToggle = $("composer-collapse-btn");
+    function toggleComposer(scrollOnExpand) {
+      state.composerUserToggled = true;
+      state.composerCollapsed = !state.composerCollapsed;
+      syncComposerCollapse();
+      if (!state.composerCollapsed && scrollOnExpand) {
+        var comp = $("composer");
+        if (comp && comp.scrollIntoView) {
+          try { comp.scrollIntoView({ behavior: "smooth", block: "nearest" }); } catch (_) {}
+        }
+        var u = $("c-username");
+        if (u && !u.value) {
+          try { u.focus(); } catch (_) {}
+        }
+      }
+    }
+    if (topToggle) topToggle.addEventListener("click", function () { toggleComposer(true); });
+    if (headToggle) headToggle.addEventListener("click", function () { toggleComposer(false); });
+
+    var topStats = $("top-stats");
+    if (topStats) {
+      topStats.addEventListener("click", function (ev) {
+        var btn = ev.target && ev.target.closest ? ev.target.closest("button.stat[data-k]") : null;
+        if (!btn) return;
+        var k = btn.getAttribute("data-k");
+        if (!k) return;
+        if (k === "total") {
+          state.statusFilter = "all";
+        } else {
+          state.statusFilter = state.statusFilter === k ? "all" : k;
+        }
+        renderCards();
+      });
+    }
+
+    var expandGlobalBtn = $("btn-expand-global-log");
+    if (expandGlobalBtn) {
+      expandGlobalBtn.addEventListener("click", function () { openLogFull(); });
+    }
+
+    var cPwdShow = $("c-password-show");
+    if (cPwdShow) {
+      cPwdShow.addEventListener("click", function () {
+        var inp = $("c-password");
+        if (!inp) return;
+        var reveal = inp.type === "password";
+        inp.type = reveal ? "text" : "password";
+        cPwdShow.textContent = reveal ? "隐藏" : "显示";
+        cPwdShow.setAttribute("aria-pressed", reveal ? "true" : "false");
+      });
+    }
+  }
+
   function boot() {
+    wireUxControls();
     wireAccessGate();
     wireTokenModal();
     var btnTok = $("btn-token");
