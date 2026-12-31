@@ -163,6 +163,24 @@ body {
     min-width: 0 !important;
     margin: 0 !important;
   }
+  input[type="text"],
+  input[type="password"],
+  input[type="number"],
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+button,
+.btn,
+.stat,
+a {
+  touch-action: manipulation;
+}
+.log-box,
+.log-line {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 @media (max-width: 520px) {
   #config-modal .config-modal-fields {
@@ -482,6 +500,6 @@ body {
 <!-- #75fixr: 全局 toast 气泡（发码成功等） -->
 <div class="toast hidden" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="{{ url_for('static', filename='app.js') }}?v=r5-20261231"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=r6-20261231"></script>
 </body>
 </html>

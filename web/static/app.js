@@ -1048,15 +1048,29 @@
       updateTopStats();
       syncComposerCollapse();
       updateSyncStatus(true);
+      state._softLogTick = (state._softLogTick || 0) + 1;
+      function shouldPollCardLog(a) {
+        if (!a || !a.id) return false;
+        if (!savedLogs[a.id]) return true;
+        if (state.logModalSource === "card" && state.logModalAccountId === a.id) return true;
+        var k = a.keepalive || {};
+        var ak = a.account_keepalive || {};
+        if (a.starting || k.running || ak.running) return true;
+        return (state._softLogTick % 3) === 0;
+      }
       if (needFull) {
         renderCards();
         state.cardLogs = savedLogs;
         list.forEach(function (a) {
           if (savedLogs[a.id] && savedLogs[a.id].length) applyLogsToDom(a.id, true);
-          else refreshAccountLogs(a.id, false);
+          else refreshAccountLogs(a.id, false, { timeoutMs: 12000 });
         });
       } else {
-        list.forEach(function (a) { refreshAccountLogs(a.id, false); });
+        list.forEach(function (a) {
+          if (shouldPollCardLog(a)) {
+            refreshAccountLogs(a.id, false, { timeoutMs: 12000 });
+          }
+        });
       }
       return list;
     }).catch(function (e) {
@@ -1849,8 +1863,12 @@
     }
   }
 
-  function loadSysInfo() {
-    return api("GET", "/api/system/info").then(function (d) {
+  function loadSysInfo(force) {
+    if (!force && state._sysInfoPromise) return state._sysInfoPromise;
+    if (!force && state._sysInfoLoaded) return Promise.resolve(state._sysInfoData || null);
+    state._sysInfoPromise = api("GET", "/api/system/info", null, { timeoutMs: 10000 }).then(function (d) {
+      state._sysInfoLoaded = true;
+      state._sysInfoData = d;
       var el = $("sys-info");
       if (el) {
         var v = (d && (d.version || d.app_version || d.webui_version)) || "";
@@ -1869,7 +1887,10 @@
       var el = $("sys-info");
       if (el) el.textContent = "公众移动云电脑保活 · WebUI · Path B · dual=false";
       return null;
+    }).finally(function () {
+      state._sysInfoPromise = null;
     });
+    return state._sysInfoPromise;
   }
 
   function refreshAuthStatus() {
@@ -1885,6 +1906,16 @@
     }).catch(function () { return null; });
   }
 
+  function runBackgroundPollTick() {
+    if (document.hidden || state._pollInFlight) return;
+    state._pollInFlight = true;
+    var pAcc = loadAccounts(false, { timeoutMs: 12000 }).catch(function () { return null; });
+    var pLog = pullGlobalLogs(false, { timeoutMs: 12000 }).catch(function () { return null; });
+    return Promise.all([pAcc, pLog]).finally(function () {
+      state._pollInFlight = false;
+    });
+  }
+
   function enterConsoleAfterAuth() {
     hideAccessGate();
     loadSysInfo();
@@ -1892,10 +1923,15 @@
     pullGlobalLogs(true);
     if (state.pollTimer) clearInterval(state.pollTimer);
     /* #75fixm: poll only soft-sync; never full-render every 5s (闪屏根因) */
-    state.pollTimer = setInterval(function () {
-      softPollAccounts();
-      pullGlobalLogs(false);
-    }, 5000);
+    state.pollTimer = setInterval(runBackgroundPollTick, 5000);
+    if (!window._ecloudVisibilityBound) {
+      window._ecloudVisibilityBound = true;
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden && state.pollTimer) {
+          runBackgroundPollTick();
+        }
+      });
+    }
   }
 
   // config modal binds (once at parse time; NOT inside poll interval)
