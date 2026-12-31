@@ -11,10 +11,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
-# Non-root runtime (compose user 1000:1000).
-# Default compose uses named volume ecloud_data (inherits this ownership on first create).
-# Optional bind ./data (docker-compose.bind.yml) must be writable by uid 1000 on the host.
-RUN mkdir -p /app/data \
+# Bake default product csap_id stub into image so pure-image deployments (e.g. fnOS/NAS)
+# work out of the box without cloning source; host bind-mount can still override it.
+RUN mkdir -p /app/data /opt/apps/com.cmss.saas.ecloudcomputer/files/drivers/CMSS/config \
+    && cp /app/docker/stubs/installinfo.ini /opt/apps/com.cmss.saas.ecloudcomputer/files/drivers/CMSS/config/installinfo.ini \
     && chown -R 1000:1000 /app/data \
     && chmod 0775 /app/data
 

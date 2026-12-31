@@ -465,6 +465,13 @@
       modal.hidden = false;
       modal.classList.remove("hidden");
       modal.setAttribute("aria-hidden", "false");
+      var onKey = function (ev) {
+        if (ev.key === "Escape" || ev.key === "Esc") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          done(false);
+        }
+      };
       var done = function (v) {
         modal.hidden = true;
         modal.classList.add("hidden");
@@ -472,6 +479,7 @@
         ok.onclick = null;
         cancel.onclick = null;
         modal.onclick = null;
+        document.removeEventListener("keydown", onKey, true);
         resolve(v);
       };
       ok.onclick = function () { done(true); };
@@ -479,6 +487,7 @@
       modal.onclick = function (ev) {
         if (ev.target === modal) done(false);
       };
+      document.addEventListener("keydown", onKey, true);
     });
   }
 
@@ -492,19 +501,20 @@
       "确定删除"
     ).then(function (ok) {
       if (!ok) return null;
-      return api("DELETE", "/api/accounts/" + encodeURIComponent(id))
+      return api("DELETE", "/api/accounts/" + encodeURIComponent(id), null, { timeoutMs: 15000 })
         .then(function (res) {
-          if (res && res.ok === false) {
-            showCErr(res.error || res.message || "删除失败");
+          if (!res || res.ok === false || (res._http && res._http >= 400)) {
+            var errMsg = (res && (res.error || res.message)) || "删除失败";
+            toast("删除失败: " + errMsg, true);
             return;
           }
-          showCOk("已删除 " + label);
+          toast("已删除 " + label);
           if (state.configPid === id) closeConfigModal();
           if (state.currentId === id) state.currentId = null;
           return loadAccounts();
         })
         .catch(function (e) {
-          showCErr((e && e.message) || "删除失败");
+          toast("删除失败: " + ((e && e.message) || "未知错误"), true);
         });
     });
   }
@@ -512,6 +522,10 @@
   function saveConfigModal() {
     var id = state.configPid || state.currentId;
     if (!id) return;
+    var saveBtn = $("config-modal-save");
+    if (saveBtn && saveBtn.disabled) return;
+    var err = $("config-modal-err");
+    if (err) { err.hidden = true; err.textContent = ""; }
     var body = {};
     var labelEl = $("cfg-label");
     var passEl = $("cfg-password");
@@ -519,7 +533,19 @@
     var deskEl = $("cfg-desktop");
     if (labelEl) body.label = labelEl.value.trim();
     if (passEl && passEl.value) body.password = passEl.value;
-    if (ivEl && ivEl.value) body.keepalive_interval = parseInt(ivEl.value, 10);
+    if (ivEl) {
+      var ivRaw = String(ivEl.value || "").trim();
+      if (ivRaw !== "") {
+        var ivNum = parseInt(ivRaw, 10);
+        if (!Number.isFinite(ivNum) || ivNum < 30 || ivNum > 3600) {
+          var ivMsg = "保活间隔需在 30 ~ 3600 秒之间";
+          if (err) { err.hidden = false; err.textContent = ivMsg; }
+          toast(ivMsg, true);
+          return;
+        }
+        body.keepalive_interval = ivNum;
+      }
+    }
     if (deskEl && deskEl.value) {
       body.instance_id = deskEl.value;
       var opt = deskEl.options[deskEl.selectedIndex];
@@ -528,21 +554,31 @@
         body.machine_name = opt.getAttribute("data-machine-name") || opt.textContent || "";
       }
     }
-    var err = $("config-modal-err");
-    api("PATCH", "/api/accounts/" + encodeURIComponent(id), body)
+    var origText = saveBtn ? (saveBtn.textContent || "保存") : "保存";
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = "保存中…";
+    }
+    api("PATCH", "/api/accounts/" + encodeURIComponent(id), body, { timeoutMs: 15000 })
       .then(function (res) {
-        if (res && res.ok === false) {
-          if (err) { err.hidden = false; err.textContent = res.error || "保存失败"; }
-          else showCErr(res.error || "保存失败");
-          return;
+        if (!res || res.ok === false || (res._http && res._http >= 400)) {
+          throw new Error((res && (res.error || res.message)) || "保存失败");
         }
-        showCOk("配置已保存");
-        closeConfigModal();
-        loadAccounts();
+        return loadAccounts(true, { rethrow: false, silentError: true, timeoutMs: 15000 }).then(function () {
+          closeConfigModal();
+          toast("配置已保存");
+        });
       })
       .catch(function (e) {
-        if (err) { err.hidden = false; err.textContent = e.message; }
-        else showCErr(e.message);
+        var msg = (e && e.message) ? e.message : String(e || "保存失败");
+        if (err) { err.hidden = false; err.textContent = msg; }
+        toast("保存失败: " + msg, true);
+      })
+      .finally(function () {
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = origText;
+        }
       });
   }
 
@@ -559,7 +595,7 @@
         if (res && (res.ok === false || res.status === "failed" || res.status === "error")) {
           var msg = res.error || res.message || "登录失败";
           if (err) { err.hidden = false; err.textContent = msg; }
-          else showCErr(msg);
+          toast(msg, true);
           return;
         }
         if (res && (res.need_sms || res.needSms || res.status === "need_sms" || (res.data && res.data.need_sms))) {
@@ -567,11 +603,11 @@
           var hint = $("cfg-sms-hint");
           if (hint) hint.textContent = "需要短信验证" + (res.mobile ? (" → " + res.mobile) : "") + "，请填验证码后点验证";
           if (err) { err.hidden = false; err.textContent = "需要短信验证码，请使用下方「重发/验证」"; }
-          showCOk("需要短信验证码");
+          toast("需要短信验证码");
           return;
         }
         if (res && res.mobile) state.mobile = res.mobile;
-        showCOk("登录成功，正在刷新桌面…");
+        toast("登录成功，正在刷新桌面…");
         return api("GET", "/api/accounts/" + encodeURIComponent(id) + "/desktops")
           .then(function (r2) {
             var list = (r2 && (r2.desktops || r2.items)) || [];
@@ -597,8 +633,9 @@
           });
       })
       .catch(function (e) {
-        if (err) { err.hidden = false; err.textContent = e.message; }
-        else showCErr(e.message);
+        var msg = (e && e.message) ? e.message : String(e || "登录失败");
+        if (err) { err.hidden = false; err.textContent = msg; }
+        toast(msg, true);
       });
   }
 
@@ -608,8 +645,11 @@
     var topBtn = $("btn-toggle-composer");
     var headBtn = $("composer-collapse-btn");
     if (!comp) return;
-    if (!state.composerUserToggled) {
-      state.composerCollapsed = state.accounts.length > 0;
+    if (!state.accounts.length) {
+      state.composerUserToggled = false;
+      state.composerCollapsed = false;
+    } else if (!state.composerUserToggled) {
+      state.composerCollapsed = true;
     }
     var collapsed = !!state.composerCollapsed;
     comp.classList.toggle("is-collapsed", collapsed);
@@ -1090,6 +1130,7 @@
       }
       var acc = res.account || res;
       state.currentId = acc.id;
+      state.statusFilter = "all";
       return loadAccounts().then(function () { return acc.id; });
     });
   }
@@ -1331,7 +1372,7 @@
         interval: (acc && acc.keepalive_interval) || 300
       };
       if (!body.instance_id) {
-        showCErr("该账号尚无绑定桌面：请先点「配置」选择云电脑");
+        toast("该账号尚无绑定桌面：请先在配置中选择云电脑", true);
         openConfigModal(id);
         return;
       }
@@ -1343,12 +1384,15 @@
       }
       api("POST", "/api/accounts/" + encodeURIComponent(id) + "/keepalive/start", body)
         .then(function (res) {
-          if (res.ok === false) showCErr(res.error || "启动失败");
-          else showCOk("已启动桌面保活（账号态已随 CLI 自动开启）");
+          if (!res || res.ok === false || (res._http && res._http >= 400)) {
+            toast((res && (res.error || res.message)) || "启动失败", true);
+          } else {
+            toast("已启动桌面保活（账号态已自动开启）");
+          }
           loadAccounts();
           refreshAccountLogs(id);
         })
-        .catch(function (e) { showCErr(e.message); })
+        .catch(function (e) { toast((e && e.message) || "启动失败", true); })
         .then(function () {
           delete state.startingIds[id];
           loadAccounts();
@@ -1363,10 +1407,13 @@
       loadAccounts();
       api("POST", "/api/accounts/" + encodeURIComponent(id) + "/keepalive/stop")
         .then(function (res) {
-          if (res && res.ok === false) showCErr(res.error || "停止失败");
-          else showCOk("已停止桌面保活（账号保活已同步停止）");
+          if (!res || res.ok === false || (res._http && res._http >= 400)) {
+            toast((res && (res.error || res.message)) || "停止失败", true);
+          } else {
+            toast("已停止桌面保活");
+          }
         })
-        .catch(function (e) { showCErr(e.message); })
+        .catch(function (e) { toast((e && e.message) || "停止失败", true); })
         .then(function () {
           delete state.stoppingIds[id];
           loadAccounts();
@@ -1701,10 +1748,20 @@
       }, { passive: true });
     }
     document.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape") {
+      if (ev.key === "Escape" || ev.key === "Esc") {
         var m = $("log-full-modal");
         if (m && !m.classList.contains("hidden") && !m.hasAttribute("hidden")) {
           closeLogFull();
+          return;
+        }
+        var cm = $("config-modal");
+        if (cm && !cm.classList.contains("hidden") && !cm.hidden) {
+          closeConfigModal();
+          return;
+        }
+        var tm = $("token-modal");
+        if (tm && !tm.classList.contains("hidden") && !tm.hidden) {
+          if (typeof hideTokenModal === "function") hideTokenModal();
           return;
         }
         var hm = $("help-modal");
