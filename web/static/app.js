@@ -360,17 +360,47 @@
         sel.appendChild(opt);
       });
     }
-    function loadDesks() {
-      return api("GET", "/api/accounts/" + encodeURIComponent(id) + "/desktops")
+    function loadDesks(manual) {
+      var refBtnEl = $("cfg-refresh-desktops");
+      if (manual && refBtnEl && refBtnEl.disabled) return Promise.resolve();
+      var origRefText = refBtnEl ? (refBtnEl.textContent || "刷新") : "刷新";
+      if (manual && refBtnEl) {
+        refBtnEl.disabled = true;
+        refBtnEl.classList.add("is-loading");
+        refBtnEl.textContent = "刷新中…";
+      }
+      if (manual && err) { err.hidden = true; err.textContent = ""; }
+      return api("GET", "/api/accounts/" + encodeURIComponent(id) + "/desktops", null, { timeoutMs: 15000 })
         .then(function (res) {
+          if (!res || res.ok === false || (res._http && res._http >= 400)) {
+            throw new Error((res && (res.error || res.message)) || "获取桌面列表失败");
+          }
           var list = (res && (res.desktops || res.items)) || [];
           fillDesktops(list);
+          if (manual) {
+            toast(list.length ? ("已刷新桌面（" + list.length + " 台）") : "未获取到可用桌面");
+          }
         })
-        .catch(function () { fillDesktops([]); });
+        .catch(function (e) {
+          var msg = (e && e.message) ? e.message : "获取桌面列表失败";
+          if (!manual) {
+            fillDesktops([]);
+          } else {
+            if (err) { err.hidden = false; err.textContent = msg; }
+            toast("刷新桌面失败: " + msg, true);
+          }
+        })
+        .finally(function () {
+          if (manual && refBtnEl && refBtnEl.isConnected) {
+            refBtnEl.disabled = false;
+            refBtnEl.classList.remove("is-loading");
+            refBtnEl.textContent = origRefText;
+          }
+        });
     }
-    loadDesks();
+    loadDesks(false);
     var refBtn = $("cfg-refresh-desktops");
-    if (refBtn) refBtn.onclick = function () { loadDesks(); };
+    if (refBtn) refBtn.onclick = function () { loadDesks(true); };
     /* config modal SMS: align composer / CLI send + verify */
     var sendBtn = $("cfg-send-sms");
     var verifyBtn = $("cfg-verify-sms");
@@ -380,21 +410,29 @@
       return (state.mobile && String(state.mobile)) || (a && (a.mobile || a.phone)) || "";
     }
     if (sendBtn) sendBtn.onclick = function () {
+      if (sendBtn.disabled) return;
+      if (err) { err.hidden = true; err.textContent = ""; }
       sendBtn.disabled = true;
-      api("POST", "/api/accounts/" + encodeURIComponent(id) + "/send-sms", {})
+      api("POST", "/api/accounts/" + encodeURIComponent(id) + "/send-sms", {}, { timeoutMs: 20000 })
         .then(function (res) {
-          if (res && res.ok === false) throw new Error(res.error || res.message || "发码失败");
+          if (!res || res.ok === false || (res._http && res._http >= 400)) {
+            throw new Error((res && (res.error || res.message)) || "发码失败");
+          }
           if (res && res.mobile) state.mobile = res.mobile;
           if (hint) hint.textContent = "已发码" + (res && res.mobile ? (" → " + res.mobile) : "") + "，请填验证码";
-          showCOk("验证码已发送");
+          toast("验证码已发送");
+          if (state._cfgSmsTimer) clearInterval(state._cfgSmsTimer);
           var left = 60;
           sendBtn.textContent = left + "s";
-          var timer = setInterval(function () {
+          state._cfgSmsTimer = setInterval(function () {
             left--;
-            if (left <= 0) {
-              clearInterval(timer);
-              sendBtn.disabled = false;
-              sendBtn.textContent = "重发";
+            if (left <= 0 || !sendBtn.isConnected) {
+              clearInterval(state._cfgSmsTimer);
+              state._cfgSmsTimer = null;
+              if (sendBtn.isConnected) {
+                sendBtn.disabled = false;
+                sendBtn.textContent = "重发";
+              }
             } else {
               sendBtn.textContent = left + "s";
             }
@@ -402,36 +440,47 @@
         })
         .catch(function (e) {
           sendBtn.disabled = false;
-          showCErr(e.message || "发码失败");
-          if (err) { err.hidden = false; err.textContent = e.message; }
+          var msg = (e && e.message) ? e.message : "发码失败";
+          toast(msg, true);
+          if (err) { err.hidden = false; err.textContent = msg; }
         });
     };
     if (verifyBtn) verifyBtn.onclick = function () {
+      if (verifyBtn.disabled) return;
       var codeEl = $("cfg-code");
       var code = (codeEl && codeEl.value || "").trim();
       if (!code) {
-        showCErr("请输入验证码");
+        toast("请输入验证码", true);
         if (err) { err.hidden = false; err.textContent = "请输入验证码"; }
         return;
       }
+      if (err) { err.hidden = true; err.textContent = ""; }
       verifyBtn.disabled = true;
-      api("POST", "/api/accounts/" + encodeURIComponent(id) + "/verify-sms", { code: code, mobile: cfgMobile() })
+      api("POST", "/api/accounts/" + encodeURIComponent(id) + "/verify-sms", { code: code, mobile: cfgMobile() }, { timeoutMs: 20000 })
         .then(function (res) {
-          verifyBtn.disabled = false;
-          if (res && res.ok === false) throw new Error(res.error || res.message || "验证失败");
-          showCOk("短信验证成功");
+          if (!res || res.ok === false || (res._http && res._http >= 400)) {
+            throw new Error((res && (res.error || res.message)) || "验证失败");
+          }
+          toast("短信验证成功");
           if (hint) hint.textContent = "验证成功，可刷新桌面或保存";
-          return loadDesks();
+          return loadDesks(false);
         })
         .catch(function (e) {
-          verifyBtn.disabled = false;
-          showCErr(e.message || "验证失败");
-          if (err) { err.hidden = false; err.textContent = e.message; }
+          var msg = (e && e.message) ? e.message : "验证失败";
+          toast(msg, true);
+          if (err) { err.hidden = false; err.textContent = msg; }
+        })
+        .finally(function () {
+          if (verifyBtn && verifyBtn.isConnected) verifyBtn.disabled = false;
         });
     };
   }
 
   function closeConfigModal() {
+    if (state._cfgSmsTimer) {
+      clearInterval(state._cfgSmsTimer);
+      state._cfgSmsTimer = null;
+    }
     var pwdEl = $("cfg-password");
     if (pwdEl) pwdEl.type = "password";
     var showBtn = $("cfg-password-show");
@@ -585,15 +634,24 @@
   function loginFromConfigModal() {
     var id = state.configPid || state.currentId;
     if (!id) return;
+    var loginBtn = $("config-modal-login");
+    if (loginBtn && loginBtn.disabled) return;
     var passEl = $("cfg-password");
     var body = {};
     if (passEl && passEl.value) body.password = passEl.value;
     var err = $("config-modal-err");
-    api("POST", "/api/accounts/" + encodeURIComponent(id) + "/login", body)
+    if (err) { err.hidden = true; err.textContent = ""; }
+    var origText = loginBtn ? (loginBtn.textContent || "登录") : "登录";
+    if (loginBtn) {
+      loginBtn.disabled = true;
+      loginBtn.classList.add("is-loading");
+      loginBtn.textContent = "登录中…";
+    }
+    api("POST", "/api/accounts/" + encodeURIComponent(id) + "/login", body, { timeoutMs: 30000 })
       .then(function (res) {
-        /* #75fixal: status=failed / error must NOT fall through as success */
-        if (res && (res.ok === false || res.status === "failed" || res.status === "error")) {
-          var msg = res.error || res.message || "登录失败";
+        /* #75fixal: status=failed / error / HTTP >= 400 must NOT fall through as success */
+        if (!res || res.ok === false || res.status === "failed" || res.status === "error" || (res._http && res._http >= 400)) {
+          var msg = (res && (res.error || res.message)) || "登录失败";
           if (err) { err.hidden = false; err.textContent = msg; }
           toast(msg, true);
           return;
@@ -608,7 +666,7 @@
         }
         if (res && res.mobile) state.mobile = res.mobile;
         toast("登录成功，正在刷新桌面…");
-        return api("GET", "/api/accounts/" + encodeURIComponent(id) + "/desktops")
+        return api("GET", "/api/accounts/" + encodeURIComponent(id) + "/desktops", null, { timeoutMs: 15000 })
           .then(function (r2) {
             var list = (r2 && (r2.desktops || r2.items)) || [];
             var sel = $("cfg-desktop");
@@ -636,6 +694,13 @@
         var msg = (e && e.message) ? e.message : String(e || "登录失败");
         if (err) { err.hidden = false; err.textContent = msg; }
         toast(msg, true);
+      })
+      .finally(function () {
+        if (loginBtn) {
+          loginBtn.disabled = false;
+          loginBtn.classList.remove("is-loading");
+          loginBtn.textContent = origText;
+        }
       });
   }
 
@@ -744,11 +809,13 @@
           '<div class="card-actions">' +
             startStopBtn +
             '<button type="button" class="btn btn-ghost" data-act="config">配置</button>' +
-            '<button type="button" class="btn btn-ghost" data-act="logs" title="刷新本卡片日志显示（不影响保活任务）">刷新日志</button>' +
-            '<button type="button" class="btn btn-ghost btn-danger-ghost" data-act="clear-logs" title="清空本卡片日志（不影响保活任务）">清除日志</button>' +
           "</div>" +
           '<div class="card-log card-log-expanded" data-act="log-open" title="双击查看本账号完整日志">' +
-            '<div class="log-panel-head"><span>账号日志</span><button type="button" class="btn-log-expand" data-act="open-log" title="查看本账号完整日志">查看全部</button></div>' +
+            '<div class="log-panel-head"><span>账号日志</span><div class="log-head-actions">' +
+              '<button type="button" class="btn-log-mini" data-act="logs" title="刷新本卡片日志显示（不影响保活任务）">刷新</button>' +
+              '<button type="button" class="btn-log-mini btn-log-mini-danger" data-act="clear-logs" title="清空本卡片日志（不影响保活任务）">清空</button>' +
+              '<button type="button" class="btn-log-expand" data-act="open-log" title="查看本账号完整日志">查看全部</button>' +
+            "</div></div>" +
             '<div class="log-box">' + logHtml + "</div>" +
           "</div>" +
         "</div>";
@@ -884,16 +951,24 @@
     var lv = (typeof line === "object" && (line.level || line.lvl)) ? String(line.level || line.lvl).toLowerCase() : "info";
     if (lv.indexOf("err") >= 0) lv = "error";
     else if (lv.indexOf("warn") >= 0) lv = "warn";
+    else if (/成功|完成|已启动|正常|ok/i.test(String(t))) lv = "ok";
     else lv = "info";
     var full = mode !== "compact";
-    var parts = [];
-    if (full && typeof line === "object" && line && line.ts) parts.push(String(line.ts));
-    if (full && typeof line === "object" && line) {
+    if (full && typeof line === "object" && line && line.ts) {
+      var rawTs = String(line.ts);
+      var m = rawTs.match(/(\d{2}:\d{2}:\d{2})/);
+      var shortTs = m ? m[1] : rawTs;
       var who = line.label || line.account_id || line.account || "";
-      if (who) parts.push("(" + String(who) + ")");
+      var body = (who ? "(" + String(who) + ") " : "") + String(t);
+      return '<div class="log-line level-' + lv + '"><time title="' + esc(rawTs) + '">' + esc(shortTs) + "</time><span>" + esc(body) + "</span></div>";
+    }
+    var parts = [];
+    if (full && typeof line === "object" && line) {
+      var who2 = line.label || line.account_id || line.account || "";
+      if (who2) parts.push("(" + String(who2) + ")");
     }
     parts.push(String(t));
-    return '<div class="log-line level-' + lv + '">' + esc(parts.join(" ")) + "</div>";
+    return '<div class="log-line level-' + lv + '"><span>' + esc(parts.join(" ")) + "</span></div>";
   }
 
   function appendLogLine(box, line, mode) {
@@ -1280,11 +1355,23 @@
   function refreshDesktops() {
     if (!state.currentId) {
       showCErr("请先登录");
+      toast("请先登录账号", true);
       return Promise.resolve();
     }
+    var refBtn = $("c-refresh-desktops");
+    if (refBtn && refBtn.disabled) return Promise.resolve();
+    var origRefText = refBtn ? (refBtn.textContent || "刷新桌面") : "刷新桌面";
+    if (refBtn) {
+      refBtn.disabled = true;
+      refBtn.classList.add("is-loading");
+      refBtn.textContent = "刷新中…";
+    }
     $("c-desktop-list").innerHTML = '<p class="hint">加载桌面中...</p>';
-    return api("GET", "/api/accounts/" + encodeURIComponent(state.currentId) + "/desktops")
+    return api("GET", "/api/accounts/" + encodeURIComponent(state.currentId) + "/desktops", null, { timeoutMs: 15000 })
       .then(function (res) {
+        if (!res || res.ok === false || (res._http && res._http >= 400)) {
+          throw new Error((res && (res.error || res.message)) || "加载桌面失败");
+        }
         var list = res.desktops || [];
         if (res.error) {
           $("c-desktop-list").innerHTML = '<p class="composer-err">' + esc(res.error) + "</p>";
@@ -1332,6 +1419,19 @@
             };
           });
         });
+      })
+      .catch(function (e) {
+        var msg = (e && e.message) ? e.message : "加载桌面失败";
+        $("c-desktop-list").innerHTML = '<p class="composer-err">' + esc(msg) + "</p>";
+        $("c-start").disabled = true;
+        toast("刷新桌面失败: " + msg, true);
+      })
+      .finally(function () {
+        if (refBtn && refBtn.isConnected) {
+          refBtn.disabled = false;
+          refBtn.classList.remove("is-loading");
+          refBtn.textContent = origRefText;
+        }
       });
   }
 
@@ -1499,12 +1599,14 @@
     var mobile = getSmsMobile();
     if (!mobile) { showCErr("请先登录；手机号由接口返回"); return; }
     var btn = this;
+    if (btn.disabled) return;
     btn.disabled = true;
-    api("POST", "/api/accounts/" + encodeURIComponent(state.currentId) + "/send-sms", { mobile: mobile })
+    api("POST", "/api/accounts/" + encodeURIComponent(state.currentId) + "/send-sms", { mobile: mobile }, { timeoutMs: 20000 })
       .then(function (res) {
-        if (res.ok === false) {
-          showCErr(res.error || "发送失败");
-          toast(res.error || "验证码发送失败", true);
+        if (!res || res.ok === false || (res._http && res._http >= 400)) {
+          var errMsg = (res && (res.error || res.message)) || "发送失败";
+          showCErr(errMsg);
+          toast(errMsg, true);
           btn.disabled = false;
           return;
         }
@@ -1527,21 +1629,26 @@
     if (!code) { showCErr("请输入验证码"); return; }
     // 后端会用 session 里的 mobile；前端传空也能工作，但有值时一并带上
     var btn = this;
+    if (btn.disabled) return;
     btn.disabled = true;
     api("POST", "/api/accounts/" + encodeURIComponent(state.currentId) + "/verify-sms", {
       mobile: mobile,
       code: code,
       login_type: state.loginType
-    }).then(function (res) {
-      if (res.status === "success" || res.ok) {
+    }, { timeoutMs: 20000 }).then(function (res) {
+      if (res && !(res._http && res._http >= 400) && res.ok !== false && (res.status === "success" || res.ok)) {
         setSmsActive(false);
         setSmsHint("短信验证已通过。", state.mobile || "");
         showCOk("短信验证成功，请选择要保活的云电脑");
+        toast("短信验证成功");
         return afterLoginReady();
       }
-      showCErr(res.error || res.message || "验证失败");
+      var errMsg = (res && (res.error || res.message)) || "验证失败";
+      showCErr(errMsg);
+      toast(errMsg, true);
     }).catch(function (e) {
       showCErr(e.message);
+      toast((e && e.message) || "验证失败", true);
     }).finally(function () {
       btn.disabled = false;
       loadAccounts();
@@ -2175,23 +2282,33 @@
     };
     var disableBtn = $("token-modal-disable");
     if (disableBtn) disableBtn.onclick = function () {
+      if (disableBtn.disabled) return;
       var curEl = $("token-modal-current");
       var cur = ((curEl && curEl.value) || getToken() || "").trim();
       if (!cur) { setTokenModalErr("关闭鉴权需要当前密钥"); return; }
-      api("POST", "/api/auth/disable", { token: cur }).then(function (res) {
-        if (!res || res.ok === false) {
+      setTokenModalErr("");
+      disableBtn.disabled = true;
+      api("POST", "/api/auth/disable", { token: cur }, { timeoutMs: 15000 }).then(function (res) {
+        if (!res || res.ok === false || (res._http && res._http >= 400)) {
           setTokenModalErr((res && (res.message || res.error)) || "关闭失败");
           return;
         }
         setToken("");
         state.authEnabled = false;
         state.tokenRequired = false;
+        updateTokenBtn();
         hideTokenModal();
+        toast("已关闭访问密钥鉴权");
         enterConsoleAfterAuth();
+      }).catch(function (e) {
+        setTokenModalErr((e && e.message) || "关闭失败，请重试");
+      }).finally(function () {
+        disableBtn.disabled = false;
       });
     };
     var enableBtn = $("token-modal-enable");
     if (enableBtn) enableBtn.onclick = function () {
+      if (enableBtn.disabled) return;
       var curEl = $("token-modal-current");
       var neuEl = $("token-modal-new");
       var cur = ((curEl && curEl.value) || getToken() || "").trim();
@@ -2201,30 +2318,43 @@
         setTokenModalErr("密钥至少 4 位（启用填新密钥；修改填新密钥）");
         return;
       }
-      function okDone(t) {
+      function okDone(t, msg) {
         setToken(t || token);
         state.authEnabled = true;
         state.tokenRequired = true;
+        updateTokenBtn();
         hideTokenModal();
+        toast(msg || "访问密钥已更新");
         enterConsoleAfterAuth();
       }
+      setTokenModalErr("");
       // change if auth already on; else setup
       if (state.authEnabled || state.tokenRequired) {
         if (!neu) { setTokenModalErr("修改密钥请填写「新密钥」"); return; }
-        api("POST", "/api/auth/change", { token: neu, currentToken: cur }).then(function (res) {
-          if (!res || res.ok === false) {
+        enableBtn.disabled = true;
+        api("POST", "/api/auth/change", { token: neu, currentToken: cur }, { timeoutMs: 15000 }).then(function (res) {
+          if (!res || res.ok === false || (res._http && res._http >= 400)) {
             setTokenModalErr((res && (res.message || res.error)) || "修改失败");
             return;
           }
-          okDone((res && res.token) || neu);
+          okDone((res && res.token) || neu, "访问密钥已修改");
+        }).catch(function (e) {
+          setTokenModalErr((e && e.message) || "修改失败，请重试");
+        }).finally(function () {
+          enableBtn.disabled = false;
         });
       } else {
-        api("POST", "/api/auth/setup", { token: token }).then(function (res) {
-          if (!res || res.ok === false) {
+        enableBtn.disabled = true;
+        api("POST", "/api/auth/setup", { token: token }, { timeoutMs: 15000 }).then(function (res) {
+          if (!res || res.ok === false || (res._http && res._http >= 400)) {
             setTokenModalErr((res && (res.message || res.error)) || "启用失败");
             return;
           }
-          okDone((res && res.token) || token);
+          okDone((res && res.token) || token, "访问密钥已启用");
+        }).catch(function (e) {
+          setTokenModalErr((e && e.message) || "启用失败，请重试");
+        }).finally(function () {
+          enableBtn.disabled = false;
         });
       }
     };
@@ -2250,6 +2380,72 @@
     }
     if (topToggle) topToggle.addEventListener("click", function () { toggleComposer(true); });
     if (headToggle) headToggle.addEventListener("click", function () { toggleComposer(false); });
+
+    // Theme toggle (light / dark, persisted in localStorage)
+    var themeBtn = $("btn-theme");
+    function syncThemeBtn() {
+      if (!themeBtn) return;
+      var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      themeBtn.textContent = isDark ? "浅色" : "深色";
+      themeBtn.setAttribute("aria-pressed", isDark ? "true" : "false");
+      themeBtn.title = isDark ? "切换为浅色主题" : "切换为深色主题";
+    }
+    syncThemeBtn();
+    if (themeBtn) {
+      themeBtn.addEventListener("click", function () {
+        var nextDark = document.documentElement.getAttribute("data-theme") !== "dark";
+        if (nextDark) document.documentElement.setAttribute("data-theme", "dark");
+        else document.documentElement.removeAttribute("data-theme");
+        try { localStorage.setItem("ecloud_theme", nextDark ? "dark" : "light"); } catch (_) {}
+        syncThemeBtn();
+      });
+    }
+
+    function copyTextToClipboard(text) {
+      var clean = String(text || "").trim();
+      if (!clean || clean === "暂无日志") {
+        toast("当前没有可复制的日志");
+        return;
+      }
+      function fallbackCopy(s) {
+        try {
+          var ta = document.createElement("textarea");
+          ta.value = s;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          toast("已复制到剪贴板");
+        } catch (_) {
+          toast("复制失败，请手动选中复制", true);
+        }
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(clean).then(
+          function () { toast("已复制到剪贴板"); },
+          function () { fallbackCopy(clean); }
+        );
+      } else {
+        fallbackCopy(clean);
+      }
+    }
+
+    var copyGlobalBtn = $("btn-copy-log");
+    if (copyGlobalBtn) {
+      copyGlobalBtn.addEventListener("click", function () {
+        var box = $("global-log");
+        copyTextToClipboard(box ? box.innerText : "");
+      });
+    }
+    var copyFullBtn = $("btn-copy-full-log");
+    if (copyFullBtn) {
+      copyFullBtn.addEventListener("click", function () {
+        var box = $("log-full-body");
+        copyTextToClipboard(box ? box.innerText : "");
+      });
+    }
 
     var topStats = $("top-stats");
     if (topStats) {

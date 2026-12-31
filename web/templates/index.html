@@ -3,9 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
 <title>公众移动云电脑保活</title>
 <link rel="icon" type="image/png" href="/static/logo.png?v=logo20260721c">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=r5-20261231">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=r7-20261231">
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem("ecloud_theme");
+      var dark = saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      if (dark) document.documentElement.setAttribute("data-theme", "dark");
+    } catch (_) {}
+  })();
+</script>
 <!-- #75fixr: 穿透/内嵌浏览器常缓存旧 style.css；关键底钮+toast 内联，HTML 一更即生效 -->
 <style id="fixr-mobile-config-actions">
 /* toast 气泡（对齐爱家：底中浮层，不依赖 style.css 缓存） */
@@ -70,14 +80,24 @@
 .composer.is-collapsed .composer-head {
   margin-bottom: 0;
 }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 .sync-status {
-  font-size: 12px;
-  color: #6b7280;
+  font-size: 11.5px;
+  color: var(--text-dim);
   display: inline-flex;
   align-items: center;
   gap: 5px;
   white-space: nowrap;
-  padding: 0 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  margin-left: auto;
+  flex-shrink: 0;
 }
 .sync-status::before {
   content: "";
@@ -96,7 +116,7 @@
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .top-stats button.stat.is-active {
-  box-shadow: 0 0 0 2px rgba(139, 94, 42, 0.28);
+  box-shadow: 0 0 0 2px rgba(154, 99, 36, 0.30);
   font-weight: 600;
 }
 .log-panel-head {
@@ -105,20 +125,94 @@
   justify-content: space-between;
   gap: 8px;
 }
-.btn-log-expand {
-  border: 1px solid rgba(20, 40, 80, 0.16);
-  background: #fff;
-  color: #374151;
+.log-head-actions,
+.log-full-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.btn-log-expand,
+.btn-log-mini {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  color: var(--text-dim);
   border-radius: 6px;
   padding: 2px 8px;
   font-size: 11px;
   line-height: 1.5;
   cursor: pointer;
   white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
-.btn-log-expand:hover {
-  border-color: rgba(139, 94, 42, 0.55);
-  color: #8b5e2a;
+.btn-log-expand:hover:not(:disabled),
+.btn-log-mini:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.btn-log-mini-danger:hover:not(:disabled) {
+  border-color: rgba(228, 0, 20, 0.45);
+  color: var(--danger);
+}
+.btn-log-mini:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* R7: Compact adaptive card log box + 2-button primary card actions */
+html body #timeline .card .card-surface .card-log.card-log-expanded .log-box,
+html body .card .card-log .log-box {
+  min-height: 76px !important;
+  height: auto !important;
+  max-height: 144px !important;
+  padding: 8px 10px !important;
+}
+html body #timeline .card .card-surface .card-log.card-log-expanded {
+  min-height: 0 !important;
+  height: auto !important;
+}
+html body .card .card-actions {
+  display: grid !important;
+  grid-template-columns: 1.35fr 1fr !important;
+  gap: 8px !important;
+  width: 100% !important;
+}
+html body .card .card-actions > .btn {
+  width: 100% !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  justify-content: center !important;
+}
+#global-log .log-line,
+#log-full-body .log-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+  line-height: 1.45;
+}
+#global-log .log-line time,
+#log-full-body .log-line time {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--text-soft);
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+#global-log .log-line span,
+#log-full-body .log-line span {
+  flex: 1;
+  min-width: 0;
+}
+.log-line.level-error { color: var(--danger); }
+.log-line.level-warn { color: var(--warn); }
+.log-line.level-ok { color: var(--running); }
+@keyframes ecloudPulseDot {
+  0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55); }
+  70% { box-shadow: 0 0 0 6px rgba(22, 163, 74, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0); }
+}
+.card.status-running .status-dot {
+  animation: ecloudPulseDot 2s ease-out infinite;
 }
 .panel-head-actions {
   display: inline-flex;
@@ -146,7 +240,13 @@ body {
   overflow-x: clip;
 }
 @media (max-width: 640px) {
-  .sync-status { display: none; }
+  .brand {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .brand .sync-status {
+    display: inline-flex !important;
+  }
   .topbar {
     position: static !important;
     max-width: 100% !important;
@@ -157,6 +257,9 @@ body {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 8px !important;
     width: 100% !important;
+  }
+  .topbar .top-actions > #btn-toggle-composer {
+    grid-column: 1 / -1 !important;
   }
   .topbar .top-actions > .btn {
     width: 100% !important;
@@ -181,6 +284,111 @@ a {
 .log-line {
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+/* R7: Complete Warm-Dark Mode */
+html[data-theme="dark"] {
+  --bg: #121110;
+  --bg-page: #0e0d0c;
+  --bg-elev: #1a1816;
+  --bg-elev-2: #221f1c;
+  --bg-soft: #2a2622;
+  --border: #332e29;
+  --border-strong: #453e37;
+  --text: #f3eee8;
+  --text-dim: #a89f95;
+  --text-soft: #7c746c;
+  --accent: #d49446;
+  --accent-strong: #b87c32;
+  --accent-2: #e5ad5b;
+  --accent-soft: rgba(212, 148, 70, 0.16);
+  --accent-ring: rgba(212, 148, 70, 0.34);
+  --running: #34d399;
+  --danger: #ff6b72;
+  --warn: #fb923c;
+  --shadow: 0 2px 10px rgba(0, 0, 0, 0.42);
+}
+html[data-theme="dark"] body,
+html[data-theme="dark"] .app {
+  background: var(--bg-page) !important;
+  color: var(--text) !important;
+}
+html[data-theme="dark"] .topbar {
+  background: rgba(26, 24, 22, 0.92) !important;
+  border-bottom-color: var(--border) !important;
+}
+html[data-theme="dark"] .card,
+html[data-theme="dark"] .composer,
+html[data-theme="dark"] .global-log-panel,
+html[data-theme="dark"] .modal-card,
+html[data-theme="dark"] .access-gate-card,
+html[data-theme="dark"] .empty {
+  background: var(--bg-elev) !important;
+  border-color: var(--border) !important;
+  color: var(--text) !important;
+}
+html[data-theme="dark"] .card-log,
+html[data-theme="dark"] .log-box,
+html[data-theme="dark"] #global-log,
+html[data-theme="dark"] #log-full-body,
+html[data-theme="dark"] .desktop-box {
+  background: var(--bg-elev-2) !important;
+  border-color: var(--border) !important;
+  color: var(--text) !important;
+}
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+  background: #141210 !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text) !important;
+}
+html[data-theme="dark"] .btn-ghost,
+html[data-theme="dark"] .btn-secondary,
+html[data-theme="dark"] .btn-log-expand,
+html[data-theme="dark"] .btn-log-mini {
+  background: var(--bg-elev-2) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text) !important;
+}
+html[data-theme="dark"] .stat {
+  background: var(--bg-elev-2) !important;
+  border-color: var(--border) !important;
+  color: var(--text-dim) !important;
+}
+html[data-theme="dark"] .stat.is-active {
+  background: var(--accent-soft) !important;
+  border-color: var(--accent) !important;
+  color: var(--text) !important;
+}
+html[data-theme="dark"] .stat.stat-run {
+  color: var(--running) !important;
+  border-color: rgba(52, 211, 153, 0.35) !important;
+}
+html[data-theme="dark"] .stat.stat-err {
+  color: var(--danger) !important;
+  border-color: rgba(255, 107, 114, 0.35) !important;
+}
+html[data-theme="dark"] .badge {
+  background: var(--bg-soft) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text-dim) !important;
+}
+html[data-theme="dark"] .badge-running {
+  background: rgba(16, 185, 129, 0.16) !important;
+  color: var(--running) !important;
+}
+html[data-theme="dark"] .toast {
+  background: var(--bg-elev-2) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text) !important;
+}
+html[data-theme="dark"] .toast.error {
+  background: #2b161a !important;
+  border-color: rgba(255, 107, 114, 0.45) !important;
+  color: #fca5a5 !important;
+}
+html[data-theme="dark"] .modal {
+  background: rgba(6, 5, 4, 0.72) !important;
 }
 @media (max-width: 520px) {
   #config-modal .config-modal-fields {
@@ -291,6 +499,7 @@ a {
         <h1>公众移动云电脑保活</h1>
         <p class="brand-sub">云电脑保活管理台 · 关掉页面仍在后台运行</p>
       </div>
+      <span class="sync-status" id="sync-status" aria-live="polite">就绪</span>
     </div>
     <div class="top-stats" id="top-stats" aria-live="polite" role="group" aria-label="按状态筛选账号">
       <button type="button" class="stat is-active" data-k="total" aria-pressed="true" title="显示全部账号">账号 0</button>
@@ -299,11 +508,11 @@ a {
       <button type="button" class="stat stat-err" data-k="error" aria-pressed="false" title="筛选异常账号">异常 0</button>
     </div>
     <div class="top-actions">
-      <span class="sync-status" id="sync-status" aria-live="polite">就绪</span>
       <button type="button" class="btn btn-primary btn-sm" id="btn-toggle-composer" aria-expanded="true" title="展开或收起新建账号表单">+ 新建账号</button>
+      <button type="button" class="btn btn-ghost" id="btn-refresh" title="刷新账号与日志">刷新</button>
       <button type="button" class="btn btn-ghost" id="btn-token" title="访问密钥">密钥</button>
-      <button type="button" class="btn btn-ghost" id="btn-refresh">刷新</button>
-      <button type="button" class="btn btn-ghost" id="btn-help">说明</button>
+      <button type="button" class="btn btn-ghost" id="btn-theme" title="切换浅色 / 深色主题" aria-pressed="false">深色</button>
+      <button type="button" class="btn btn-ghost" id="btn-help" title="使用说明">帮助</button>
     </div>
   </header>
 
@@ -389,12 +598,13 @@ a {
       </div>
     </section>
 
-    <section class="global-log-panel" aria-label="运行日志（双击查看全部）">
+    <section class="global-log-panel" aria-label="运行日志">
       <div class="panel-head">
-        <h3>运行日志（双击查看全部）</h3>
+        <h3>运行日志</h3>
         <div class="panel-head-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-log" title="复制运行日志">复制</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-expand-global-log" title="全屏查看运行日志">查看全部</button>
-          <button type="button" class="btn btn-ghost" id="btn-clear-log">清空</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-log">清空</button>
         </div>
       </div>
       <div class="log-box log-viewport" id="global-log" title="双击查看全部" role="log" aria-live="polite"></div>
@@ -409,7 +619,10 @@ a {
   <div class="modal-card log-full-dialog log-full-card log-modal-card">
     <div class="log-full-head modal-head">
       <h2 id="log-full-title" class="log-full-title">运行日志</h2>
-      <button type="button" class="btn btn-ghost modal-x" id="log-full-close" data-close-log-modal="1" aria-label="关闭" title="关闭">×</button>
+      <div class="log-full-head-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-full-log" title="复制全部日志">复制</button>
+        <button type="button" class="btn btn-ghost modal-x" id="log-full-close" data-close-log-modal="1" aria-label="关闭" title="关闭">×</button>
+      </div>
     </div>
     <div class="log-box log-full-body log-full-box" id="log-full-body" data-log-modal-body="1" role="log" aria-live="polite"></div>
   </div>
@@ -485,8 +698,8 @@ a {
     <h3 id="help-modal-title">使用说明</h3>
     <ul>
       <li>本页管理<strong>公众移动云电脑</strong> Path B 保活（非爱家线）。</li>
-      <li>上方登录；短信区常显（设备信任/增强策略授权）。</li>
-      <li>卡片「启动」= Path B 桌面保活（账号登录态随 CLI 自动开启）；「停止」同步停保活。</li>
+      <li>点顶栏「+ 新建账号」登录；短信区常显（设备信任/增强策略授权）。</li>
+      <li>卡片「启动保活」= Path B 桌面保活（账号登录态随 CLI 自动开启）；「停止保活」同步停保活。</li>
       <li>删除账号在「配置」弹窗内（需二次确认）。</li>
       <li>关掉浏览器后，已启动的保活仍在服务端后台运行。</li>
       <li>可选「访问密钥」：首次可设置，之后顶栏可改/关；请求带 Bearer。</li>
@@ -500,6 +713,6 @@ a {
 <!-- #75fixr: 全局 toast 气泡（发码成功等） -->
 <div class="toast hidden" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="{{ url_for('static', filename='app.js') }}?v=r6-20261231"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=r7-20261231"></script>
 </body>
 </html>
