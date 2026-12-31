@@ -1436,13 +1436,19 @@
   }
 
   function startFromComposer() {
-    if (!state.currentId) { showCErr("请先登录"); return; }
+    if (!state.currentId) { showCErr("请先登录"); toast("请先登录账号", true); return; }
     var d = state.selectedDesktop;
-    if (!d || !d.instance_id) { showCErr("请选择云电脑"); return; }
+    if (!d || !d.instance_id) { showCErr("请选择云电脑"); toast("请选择云电脑", true); return; }
     var id = state.currentId;
     /* #75fixaf: share startingIds with card so softPoll shows 启动中… */
     if (state.startingIds[id]) return;
-    var interval = parseInt($("c-interval").value, 10) || 300;
+    var intervalRaw = parseInt($("c-interval").value, 10);
+    if (!Number.isFinite(intervalRaw) || intervalRaw < 30 || intervalRaw > 3600) {
+      showCErr("保活间隔需在 30 ~ 3600 秒之间");
+      toast("保活间隔需在 30 ~ 3600 秒之间", true);
+      return;
+    }
+    var interval = intervalRaw;
     var btn = $("c-start");
     state.startingIds[id] = true;
     btn.disabled = true;
@@ -1452,9 +1458,11 @@
       instance_id: d.instance_id,
       machine_id: d.machine_id || "",
       interval: interval
-    }).then(function (res) {
-      if (res.ok === false) {
-        showCErr(res.error || "启动失败");
+    }, { timeoutMs: 20000 }).then(function (res) {
+      if (!res || res.ok === false || (res._http && res._http >= 400)) {
+        var msg = (res && (res.error || res.message)) || "启动失败";
+        showCErr(msg);
+        toast(msg, true);
         delete state.startingIds[id];
         return;
       }
@@ -1462,9 +1470,12 @@
          loadAccounts reconcile drops the optimistic flag once the server owns
          the state, and the card renders 启动中… from acc.starting until done. */
       showCOk("正在启动 Path B 保活…（开机/预检中，请稍候）");
+      toast("已发起保活启动");
       pullGlobalLogs(true);
     }).catch(function (e) {
-      showCErr(e.message);
+      var msg = (e && e.message) || "启动失败";
+      showCErr(msg);
+      toast(msg, true);
       delete state.startingIds[id];
     }).finally(function () {
       btn.disabled = false;
@@ -2075,15 +2086,16 @@
 
   function submitGateSetup() {
     setGateErr("", "setup");
+    var btn = $("gate-setup-ok");
+    if (btn && btn.disabled) return;
     var input = $("gate-setup-input");
     var token = (input && input.value || "").trim();
     if (!token) { setGateErr("请输入要设置的访问密钥，或点「随机生成」", "setup"); return; }
     if (token.length < 4) { setGateErr("密钥至少 4 位", "setup"); return; }
-    var btn = $("gate-setup-ok");
     if (btn) btn.disabled = true;
-    api("POST", "/api/auth/setup", { token: token }).then(function (res) {
+    api("POST", "/api/auth/setup", { token: token }, { timeoutMs: 15000 }).then(function (res) {
       if (btn) btn.disabled = false;
-      if (!res || res.ok === false) {
+      if (!res || res.ok === false || (res._http && res._http >= 400)) {
         setGateErr((res && (res.message || res.error)) || "设置失败", "setup");
         return;
       }
@@ -2093,6 +2105,7 @@
       state.setupRequired = false;
       state.tokenRequired = true;
       state.authEnabled = true;
+      updateTokenBtn();
       enterConsoleAfterAuth();
     }).catch(function (e) {
       if (btn) btn.disabled = false;
@@ -2102,16 +2115,17 @@
 
   function submitGateLogin() {
     setGateErr("", "login");
+    var btn = $("gate-login-ok");
+    if (btn && btn.disabled) return;
     var input = $("gate-login-input");
     var token = (input && input.value || "").trim();
     if (!token) { setGateErr("请输入访问密钥", "login"); return; }
-    var btn = $("gate-login-ok");
     if (btn) btn.disabled = true;
     // store first so login request carries Authorization
     setToken(token);
-    api("POST", "/api/auth/login", { token: token }).then(function (res) {
+    api("POST", "/api/auth/login", { token: token }, { timeoutMs: 15000 }).then(function (res) {
       if (btn) btn.disabled = false;
-      if (!res || res.ok === false) {
+      if (!res || res.ok === false || (res._http && res._http >= 400)) {
         setToken("");
         setGateErr((res && (res.message || res.error)) || "密钥无效", "login");
         return;
@@ -2120,6 +2134,7 @@
       setToken(t);
       state.tokenRequired = true;
       state.authEnabled = true;
+      updateTokenBtn();
       enterConsoleAfterAuth();
     }).catch(function (e) {
       if (btn) btn.disabled = false;
