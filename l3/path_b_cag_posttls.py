@@ -546,7 +546,19 @@ def path_b_connect(
                         serial = int(fr.get("serial") or 0)
                         ack = build_heart_ack(serial)
                         wrapped = pack_0a01(ack) + ack
-                        tls.sendall(wrapped)
+                        try:
+                            tls.sendall(wrapped)
+                        except OSError as send_err:
+                            res.stages.append(
+                                {
+                                    "name": "heart_ack_send_err",
+                                    "err": f"{type(send_err).__name__}:{send_err}",
+                                    "t": round(time.time() - t0, 2),
+                                    "heart_count": res.heart_count,
+                                }
+                            )
+                            eof = True
+                            break
                         entry = {
                             "t": round(time.time() - t0, 2),
                             "serial": serial,
@@ -555,6 +567,15 @@ def path_b_connect(
                         }
                         res.hearts.append(entry)
                         res.heart_count = len(res.hearts)
+                    if eof:
+                        res.stages.append(
+                            {
+                                "name": "heart_listen_eof",
+                                "t": round(time.time() - t0, 2),
+                                "heart_count": res.heart_count,
+                            }
+                        )
+                        break
                 res.ok_heart_keepalive = res.heart_count >= 2
                 res.stages.append(
                     {

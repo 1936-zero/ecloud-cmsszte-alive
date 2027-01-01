@@ -476,3 +476,72 @@ class Round3FrontendRegressionTests(unittest.TestCase):
         self.assertIn('id="btn-expand-global-log"', html)
         self.assertIn('data-act="open-log"', js)
         self.assertIn("pointer-events: none;", html)
+        self.assertIn('html[data-theme="dark"] .btn-stop', html)
+        self.assertIn('html[data-theme="dark"] .btn-danger', html)
+
+    def test_router_eof_no_spin_and_oracle_report_pruning(self):
+        import os
+        import socket
+        import tempfile
+        import time
+        from unittest.mock import patch
+        from l3 import path_b_cag_posttls as pb
+        from l3 import spice_oracle_keepalive_loop as sol
+
+        # 1. Immediate EOF detection without spin
+        s1, s2 = socket.socketpair()
+        s2.close()
+        t0 = time.monotonic()
+        buf, eof = pb._recvall_with_eof(s1, timeout=1.5)
+        elapsed = time.monotonic() - t0
+        s1.close()
+        self.assertEqual(buf, b"")
+        self.assertTrue(eof)
+        self.assertLess(elapsed, 0.2)
+
+        # 2. Oracle report pruning cleans old full + partial runs while keeping fresh sibling files
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "oracle_out"
+            out_dir.mkdir()
+            plain = Path(td) / "connectstr.plain"
+            plain.write_text("--host 1.2.3.4 --port 8899\n", encoding="utf-8")
+            old_base = time.time() - 3600.0
+            for idx in range(7):
+                rid = f"20260101T00000{idx}"
+                # Include crashed partial runs (meta-only) and full runs
+                sufs = ("_meta.json", ".jsonl") if idx % 2 == 0 else ("_meta.json", ".jsonl", "_final.json")
+                for suf in sufs:
+                    fp = out_dir / f"spice_oracle_{rid}{suf}"
+                    fp.write_text("{}\n", encoding="utf-8")
+                    os.utime(fp, (old_base + idx * 10, old_base + idx * 10))
+            # Fresh in-flight sibling worker file (<300s old, no _final.json yet)
+            sibling_meta = out_dir / "spice_oracle_20990101T000000_meta.json"
+            sibling_meta.write_text("{}\n", encoding="utf-8")
+
+            fake_spice = {
+                "ok_heart_keepalive": True,
+                "ok_redq_s2c": True,
+                "heart_count": 2,
+                "s2c_type_hist": {"0x74": 2},
+            }
+            with patch.dict(os.environ, {"ECLOUD_ORACLE_KEEP_RUNS": "3"}), \
+                 patch.object(sol, "run_path_b_keepalive", return_value=fake_spice):
+                res = sol.run_spice_oracle_keepalive_loop(
+                    http=None,
+                    instance_id="",
+                    host="36.212.224.105",
+                    plain=plain,
+                    pre=out_dir,
+                    post=out_dir,
+                    heart_listen=1.0,
+                    interval=1,
+                    max_rounds=1,
+                    out_dir=out_dir,
+                )
+            self.assertEqual(res["ok_heart_rounds"], 1)
+            self.assertTrue(sibling_meta.is_file(), "in-flight sibling meta file must not be deleted")
+            remaining_rids = {
+                p.name[len("spice_oracle_") :].split("_")[0].split(".")[0]
+                for p in out_dir.glob("spice_oracle_*")
+            }
+            self.assertLessEqual(len(remaining_rids), 4)

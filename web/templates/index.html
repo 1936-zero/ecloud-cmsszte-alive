@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>公众移动云电脑保活</title>
 <link rel="icon" type="image/png" href="/static/logo.png?v=logo20260721c">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=r7-20261231">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=r10-20270101">
 <script>
   (function () {
     try {
@@ -351,6 +351,18 @@ html[data-theme="dark"] #access-gate .field-row input {
   border-color: var(--border-strong) !important;
   color: var(--text) !important;
 }
+html[data-theme="dark"] .modal-head,
+html[data-theme="dark"] .log-full-head {
+  background: var(--bg-elev) !important;
+  border-bottom-color: var(--border) !important;
+  color: var(--text) !important;
+}
+html[data-theme="dark"] .card-log-head,
+html[data-theme="dark"] .app-footer {
+  background: var(--bg-elev-2) !important;
+  border-color: var(--border) !important;
+  color: var(--text-dim) !important;
+}
 html[data-theme="dark"] .btn-ghost,
 html[data-theme="dark"] .btn-secondary,
 html[data-theme="dark"] .btn-log-expand,
@@ -358,6 +370,24 @@ html[data-theme="dark"] .btn-log-mini {
   background: var(--bg-elev-2) !important;
   border-color: var(--border-strong) !important;
   color: var(--text) !important;
+}
+html[data-theme="dark"] .btn-stop {
+  background: #2a2622 !important;
+  border-color: #5c5349 !important;
+  color: #f3eee8 !important;
+}
+html[data-theme="dark"] .btn-stop:hover:not(:disabled) {
+  background: #35302b !important;
+  border-color: #7c746c !important;
+}
+html[data-theme="dark"] .btn-danger {
+  background: rgba(255, 107, 114, 0.14) !important;
+  border-color: rgba(255, 107, 114, 0.42) !important;
+  color: #ff8a90 !important;
+}
+html[data-theme="dark"] .btn-danger:hover:not(:disabled) {
+  background: rgba(255, 107, 114, 0.24) !important;
+  border-color: rgba(255, 107, 114, 0.62) !important;
 }
 html[data-theme="dark"] .stat {
   background: var(--bg-elev-2) !important;
@@ -722,6 +752,6 @@ html[data-theme="dark"] .modal {
 <!-- #75fixr: 全局 toast 气泡（发码成功等） -->
 <div class="toast hidden" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="{{ url_for('static', filename='app.js') }}?v=r7-20261231"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=r10-20270101"></script>
 </body>
 </html>

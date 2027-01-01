@@ -1026,30 +1026,47 @@ def run_spice_oracle_keepalive_loop(
     finished["final_sha16"] = hashlib.sha256(fin_text.encode()).hexdigest()[:16]
 
     # Prune stale report files in out_dir so small OpenWrt router flash never fills up.
+    # Groups all spice_oracle_* files (including partial/aborted runs without _final.json)
+    # and protects both the newest keep_runs runs and any file modified in the last 300s
+    # so an orphaned finishing thread can never delete a freshly started worker's files.
     try:
         import os as _os
 
         keep_runs = int(_os.environ.get("ECLOUD_ORACLE_KEEP_RUNS", "5") or "5")
         if keep_runs > 0:
-            finals = sorted(
-                out_dir.glob("spice_oracle_*_final.json"),
-                key=lambda p: p.stat().st_mtime,
-                reverse=True,
-            )
-            if len(finals) > keep_runs:
-                keep_ids = {
-                    p.name[len("spice_oracle_") : -len("_final.json")]
-                    for p in finals[:keep_runs]
-                }
+            now_ts = time.time()
+            by_rid: Dict[str, List[Path]] = {}
+            rid_mtime: Dict[str, float] = {}
+            for fp in out_dir.glob("spice_oracle_*"):
+                name = fp.name
+                rid = name[len("spice_oracle_") :]
+                for suf in ("_final.json", "_meta.json", ".jsonl"):
+                    if rid.endswith(suf):
+                        rid = rid[: -len(suf)]
+                        break
+                if not rid:
+                    continue
+                try:
+                    mt = float(fp.stat().st_mtime)
+                except OSError:
+                    continue
+                by_rid.setdefault(rid, []).append(fp)
+                if mt > rid_mtime.get(rid, 0.0):
+                    rid_mtime[rid] = mt
+            if len(by_rid) > keep_runs:
+                ranked = sorted(
+                    rid_mtime.items(), key=lambda kv: kv[1], reverse=True
+                )
+                keep_ids = {rid for rid, _ in ranked[:keep_runs]}
                 keep_ids.add(run_id)
-                for fp in out_dir.glob("spice_oracle_*"):
-                    name = fp.name
-                    rid = name[len("spice_oracle_") :]
-                    for suf in ("_final.json", "_meta.json", ".jsonl"):
-                        if rid.endswith(suf):
-                            rid = rid[: -len(suf)]
-                            break
-                    if rid and rid not in keep_ids:
+                for rid, files in by_rid.items():
+                    if rid in keep_ids:
+                        continue
+                    # Never delete an in-flight sibling worker's fresh files (<300s old)
+                    # unless total run count exceeds keep_runs + 10 (e.g. burst test).
+                    if (now_ts - rid_mtime.get(rid, 0.0) < 300.0) and len(by_rid) <= (keep_runs + 10):
+                        continue
+                    for fp in files:
                         try:
                             fp.unlink()
                         except OSError:
