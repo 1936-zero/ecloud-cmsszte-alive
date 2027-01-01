@@ -555,6 +555,8 @@ def run_spice_oracle_keepalive_loop(
         host,
     )
 
+    # Cap in-memory row history (forever mode) while tracking exact counters.
+    _MAX_ROWS_MEM = 200
     rows: List[Dict[str, Any]] = []
     rounds = 0
     ok_heart = 0
@@ -563,8 +565,13 @@ def run_spice_oracle_keepalive_loop(
     oracle_ok_n = 0
     last_uptime = ""
     last_status = ""
+    remint_ok_n = 0
+    remint_retry_n = 0
     proactive_remint_n = 0
     mid_session_retry_n = 0
+    s2c_0x74_rounds = 0
+    dual_plane_match_rounds = 0
+    dual_plane_rows: List[Dict[str, Any]] = []
 
     try:
         while max_rounds is None or rounds < max_rounds:
@@ -778,7 +785,6 @@ def run_spice_oracle_keepalive_loop(
                     mid_meta["ok_heart_after"] = bool(
                         spice.get("ok_heart_keepalive")
                     )
-                    mid_session_retry_n += 1
                 except Exception as e:  # noqa: BLE001
                     spice_err = f"{type(e).__name__}:{e}"
                     log.exception(
@@ -880,7 +886,7 @@ def run_spice_oracle_keepalive_loop(
             row["elapsed_s"] = round(time.time() - t0, 3)
             # dual_plane observe fields on every jsonl row (never promotes dual_ok/claim)
             _hist = spice.get("s2c_type_hist") or {}
-            _s2c74 = int(_hist.get("0x74") or _hist.get(0x74) or 0)
+            _s2c74 = int(_hist.get("0x74") or _hist.get(0x74) or _hist.get("116") or 0)
             _ora = row.get("oracle") or {}
             _ora_ok = bool(_ora.get("ok"))
             row["dual_plane"] = {
@@ -894,7 +900,36 @@ def run_spice_oracle_keepalive_loop(
                 "promotes_dual_evidence_ok": False,
                 "promotes_production_claim": False,
             }
+            # Incremental counters so bounded rows never lose totals
+            if (row.get("remint") or {}).get("ok"):
+                remint_ok_n += 1
+            if (row.get("remint") or {}).get("retry"):
+                remint_retry_n += 1
+            if (row.get("mid_session") or {}).get("retry"):
+                mid_session_retry_n += 1
+            has_0x74 = _s2c74 > 0 or bool(heart_ok)
+            if has_0x74:
+                s2c_0x74_rounds += 1
+            dp_match = bool(has_0x74 and _ora_ok)
+            if dp_match:
+                dual_plane_match_rounds += 1
+            dual_plane_rows.append(
+                {
+                    "round": rounds,
+                    "s2c_0x74": _s2c74,
+                    "heart_count": spice.get("heart_count", 0),
+                    "ok_heart": heart_ok,
+                    "oracle_ok": _ora_ok,
+                    "resource_status": _ora.get("resource_status") or "",
+                    "uptime": _ora.get("uptime") or "",
+                    "plane_match": dp_match,
+                }
+            )
+            if len(dual_plane_rows) > 32:
+                del dual_plane_rows[: len(dual_plane_rows) - 32]
             rows.append(row)
+            if len(rows) > _MAX_ROWS_MEM:
+                del rows[: len(rows) - _MAX_ROWS_MEM]
 
             # human-readable line (what the user asked for)
             log.info(
@@ -929,61 +964,21 @@ def run_spice_oracle_keepalive_loop(
                 if wait > 0:
                     log.info("[%d] sleep %.1fs → next round", rounds, wait)
                     # #75fixai: interruptible sleep so WebUI stop does not wait full interval
-                    end = time.time() + wait
-                    while time.time() < end:
-                        if _stop_requested(should_stop):
-                            log.info("[%d] should_stop during sleep — exit", rounds)
-                            break
-                        time.sleep(max(0.0, min(0.5, end - time.time())))
+                    stop_owner = getattr(should_stop, "__self__", None)
+                    if hasattr(stop_owner, "wait") and callable(stop_owner.wait):
+                        stop_owner.wait(wait)
+                    else:
+                        end = time.time() + wait
+                        while time.time() < end:
+                            if _stop_requested(should_stop):
+                                log.info("[%d] should_stop during sleep — exit", rounds)
+                                break
+                            time.sleep(max(0.0, min(0.5, end - time.time())))
                     if _stop_requested(should_stop):
                         break
     except KeyboardInterrupt:
         log.info("interrupted by user after %d rounds", rounds)
 
-    remint_ok_n = sum(
-        1 for r in rows if (r.get("remint") or {}).get("ok")
-    )
-    remint_retry_n = sum(
-        1 for r in rows if (r.get("remint") or {}).get("retry")
-    )
-    proactive_remint_n = sum(
-        1
-        for r in rows
-        if (r.get("remint") or {}).get("ok")
-        and (r.get("remint") or {}).get("reason") == "plain_ttl"
-    )
-    mid_session_retry_n = sum(
-        1 for r in rows if (r.get("mid_session") or {}).get("retry")
-    )
-    # dual-plane observe summary (never promotes dual_evidence_ok / claim)
-    dual_plane_rows: List[Dict[str, Any]] = []
-    s2c_0x74_rounds = 0
-    dual_plane_match_rounds = 0
-    for r in rows:
-        sp = r.get("spice") or {}
-        ora = r.get("oracle") or {}
-        hist = sp.get("s2c_type_hist") or {}
-        # accept both "0x74" and 0x74 keys
-        c74 = int(hist.get("0x74") or hist.get(0x74) or hist.get("116") or 0)
-        has_0x74 = c74 > 0 or bool(sp.get("ok_heart_keepalive"))
-        if has_0x74:
-            s2c_0x74_rounds += 1
-        ora_ok = bool(ora.get("ok"))
-        match = bool(has_0x74 and ora_ok)
-        if match:
-            dual_plane_match_rounds += 1
-        dual_plane_rows.append(
-            {
-                "round": r.get("round"),
-                "s2c_0x74": c74,
-                "heart_count": sp.get("heart_count"),
-                "ok_heart": sp.get("ok_heart_keepalive"),
-                "oracle_ok": ora_ok,
-                "resource_status": ora.get("resource_status") or "",
-                "uptime": ora.get("uptime") or "",
-                "plane_match": match,
-            }
-        )
     finished: Dict[str, Any] = {
         "run_id": run_id,
         "started": meta["started"],
@@ -1029,6 +1024,38 @@ def run_spice_oracle_keepalive_loop(
     fin_path.write_text(fin_text + "\n", encoding="utf-8")
     finished["final_path"] = str(fin_path)
     finished["final_sha16"] = hashlib.sha256(fin_text.encode()).hexdigest()[:16]
+
+    # Prune stale report files in out_dir so small OpenWrt router flash never fills up.
+    try:
+        import os as _os
+
+        keep_runs = int(_os.environ.get("ECLOUD_ORACLE_KEEP_RUNS", "5") or "5")
+        if keep_runs > 0:
+            finals = sorted(
+                out_dir.glob("spice_oracle_*_final.json"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            if len(finals) > keep_runs:
+                keep_ids = {
+                    p.name[len("spice_oracle_") : -len("_final.json")]
+                    for p in finals[:keep_runs]
+                }
+                keep_ids.add(run_id)
+                for fp in out_dir.glob("spice_oracle_*"):
+                    name = fp.name
+                    rid = name[len("spice_oracle_") :]
+                    for suf in ("_final.json", "_meta.json", ".jsonl"):
+                        if rid.endswith(suf):
+                            rid = rid[: -len(suf)]
+                            break
+                    if rid and rid not in keep_ids:
+                        try:
+                            fp.unlink()
+                        except OSError:
+                            pass
+    except Exception:
+        pass
 
     log.info(
         "spice+oracle end run_id=%s rounds=%d heart=%d redq=%d fail=%d "

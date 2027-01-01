@@ -935,6 +935,14 @@ def _start_multi_account_resume():
 
 def run(host: str = "0.0.0.0", port: int = 8081):
     """启动 Flask 服务。默认 8081，与 Docker 方式 C 对齐。"""
+    try:
+        nice_delta = int(os.environ.get("ECLOUD_PROCESS_NICE", "10") or "10")
+        if nice_delta > 0 and hasattr(os, "nice"):
+            os.nice(nice_delta)
+    except (ValueError, OSError):
+        pass
+    if os.environ.get("ECLOUD_WEBUI_ACCESS_LOG", "0") != "1":
+        logging.getLogger("werkzeug").setLevel(logging.WARNING)
     app = create_app()
     _start_keepalive_autostart_watchdog()
     _start_multi_account_resume()

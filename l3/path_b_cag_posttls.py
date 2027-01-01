@@ -76,18 +76,32 @@ def recvn(sock: socket.socket, n: int, timeout: float = 5.0) -> bytes:
     return buf
 
 
-def recvall(sock: socket.socket, timeout: float = 1.5, maxn: int = 1 << 16) -> bytes:
+def _recvall_with_eof(
+    sock: socket.socket, timeout: float = 1.5, maxn: int = 1 << 16
+) -> Tuple[bytes, bool]:
+    """Read available bytes up to maxn and report whether peer closed (EOF)."""
     sock.settimeout(timeout)
-    buf = b""
+    chunks: List[bytes] = []
+    total = 0
+    eof = False
     try:
-        while len(buf) < maxn:
+        while total < maxn:
             chunk = sock.recv(8192)
             if not chunk:
+                eof = True
                 break
-            buf += chunk
+            chunks.append(chunk)
+            total += len(chunk)
             sock.settimeout(0.4)
     except socket.timeout:
         pass
+    except OSError:
+        eof = True
+    return b"".join(chunks), eof
+
+
+def recvall(sock: socket.socket, timeout: float = 1.5, maxn: int = 1 << 16) -> bytes:
+    buf, _ = _recvall_with_eof(sock, timeout=timeout, maxn=maxn)
     return buf
 
 
@@ -492,8 +506,17 @@ def path_b_connect(
                             )
                             break
                         next_agent = now + float(agent_hb_every)
-                    chunk = recvall(tls, 1.5)
+                    chunk, eof = _recvall_with_eof(tls, 1.5)
                     if not chunk:
+                        if eof:
+                            res.stages.append(
+                                {
+                                    "name": "heart_listen_eof",
+                                    "t": round(time.time() - t0, 2),
+                                    "heart_count": res.heart_count,
+                                }
+                            )
+                            break
                         continue
                     for fr in _peel_spice_types(chunk):
                         ty = fr.get("type")

@@ -24,6 +24,19 @@ import keepalive as account_keepalive
 from ecloud_client import EcloudError, EcloudHttpUtil
 
 log = logging.getLogger(__name__)
+_REAL_TIME_SLEEP = time.sleep
+
+
+def _interruptible_sleep(stop_ev: threading.Event, seconds: int) -> None:
+    """Wait up to seconds using Event.wait() (0 wakeups), preserving mocked time.sleep in tests."""
+    dur = max(1, int(seconds))
+    if time.sleep is not _REAL_TIME_SLEEP:
+        for _ in range(dur):
+            if stop_ev.is_set():
+                break
+            time.sleep(1)
+        return
+    stop_ev.wait(dur)
 
 # Path B defaults (aligned with l3/product_setup.py / path_b package)
 # NOTE: container often has HOME=/ (uid 1000, no passwd home) → never default to ~/.cache only.
@@ -399,10 +412,7 @@ class AccountKeepaliveManager:
                 self._record_error(msg)
                 self._log("ERROR", f"[{current_round}] 账号保活异常: {msg}")
 
-            for _ in range(max(1, int(interval))):
-                if stop_ev.is_set():
-                    break
-                time.sleep(1)
+            _interruptible_sleep(stop_ev, interval)
 
         # H4: only the still-current worker may flip _running=False. An orphaned
         # old thread (whose Event was replaced by a newer start) must not clear a
@@ -1086,10 +1096,7 @@ class KeepaliveManager:
                 self._record_error(msg)
                 self._log("ERROR", f"[{current_round}] HTTP 保活异常: {msg}")
 
-            for _ in range(max(1, int(interval))):
-                if stop_ev.is_set():
-                    break
-                time.sleep(1)
+            _interruptible_sleep(stop_ev, interval)
 
         with self._lock:
             if self._stop_event is stop_ev:
@@ -1153,10 +1160,7 @@ class KeepaliveManager:
                         self._record_error("会话凭证缺失且重签失败")
                         self._log("ERROR", f"[{current_round}] 会话凭证缺失且重签失败")
                         # still wait interval before next try
-                        for _ in range(max(1, int(interval))):
-                            if stop_ev.is_set():
-                                break
-                            time.sleep(1)
+                        _interruptible_sleep(stop_ev, interval)
                         continue
 
                 finished = self._run_one_path_b_round(
@@ -1214,10 +1218,7 @@ class KeepaliveManager:
                 self._record_error(msg, heart_ok=False)
                 self._log("ERROR", f"[{current_round}] Path B 异常: {msg}")
 
-            for _ in range(max(1, int(interval))):
-                if stop_ev.is_set():
-                    break
-                time.sleep(1)
+            _interruptible_sleep(stop_ev, interval)
 
         # #75fixai: orphaned old worker must NOT clobber a newer start()'s state
         with self._lock:

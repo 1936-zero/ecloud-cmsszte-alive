@@ -344,11 +344,19 @@ class AccountRuntime:
         except Exception as e:
             log.warning("load logs %s failed: %s", self.logs_path, e)
 
+    _MAX_LOG_FILE_BYTES = 256 * 1024
+
     def _append_log_file(self, entry: dict) -> None:
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
             with open(self.logs_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            if self.logs_path.stat().st_size > self._MAX_LOG_FILE_BYTES:
+                tmp = self.logs_path.with_suffix(".jsonl.tmp")
+                with open(tmp, "w", encoding="utf-8") as f:
+                    for item in self._logs:
+                        f.write(json.dumps(item, ensure_ascii=False) + "\n")
+                os.replace(tmp, self.logs_path)
         except Exception as e:
             log.warning("append log %s failed: %s", self.logs_path, e)
 
@@ -1435,6 +1443,12 @@ class AccountRegistry:
             try:
                 with open(self.global_logs_path, "a", encoding="utf-8") as f:
                     f.write(json.dumps(gentry, ensure_ascii=False) + "\n")
+                if self.global_logs_path.stat().st_size > 256 * 1024:
+                    tmp = self.global_logs_path.with_suffix(".jsonl.tmp")
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        for item in self._global_logs:
+                            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+                    os.replace(tmp, self.global_logs_path)
             except Exception as e:
                 log.warning("append global log failed: %s", e)
             return gentry
